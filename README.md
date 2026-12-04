@@ -1,22 +1,95 @@
 # Ghost GPS Multi
 
-A local desktop dashboard for authorized iPhone location testing with multiple devices. Each physical iPhone receives its own session worker and location target. **Physical mode uses Apple's developer location-simulation service.** Apps can detect or ignore simulated locations; this does not change the iPhone's physical GPS signal.
+Ghost GPS Multi is a local dashboard for authorized iPhone location testing. It can keep an independent test target and session for each connected iPhone. Physical mode uses Apple's developer location-simulation service; it does **not** change the phone's physical GPS signal. Apps may detect or ignore simulated locations.
 
-This project was informed by inspecting [GeoPort Desktop](https://github.com/GeoPortApp/geoport-desktop). The app code here is an independent implementation and does not bundle GeoPort source. GeoPort's desktop code currently uses shared device state, so it was not reused as the multi-device session engine.
+This is an independent project informed by [GeoPort Desktop](https://github.com/GeoPortApp/geoport-desktop). It does not include GeoPort source code.
 
-## Windows quick start — bundled app
+## Windows tester guide
 
-The GitHub Actions workflow builds a Windows tester package. After the first successful build, download `GhostGPSMulti-Windows.zip` from the repository's **Actions** artifacts. A tagged release publishes the same ZIP under **Releases**.
+The release is a ZIP containing the Windows app and its Python dependencies. Testers do not need to install Python.
 
-1. Install classic [iTunes for Windows](https://www.apple.com/itunes/download/win64/) once. This supplies Apple's USB and Wi-Fi device service; the app cannot bundle Apple's driver.
-2. Unzip `GhostGPSMulti-Windows.zip`.
-3. Double-click `GhostGPSMulti.exe`. It opens the dashboard automatically. **Python is not required on the test PC.**
-4. Connect each iPhone by USB, unlock it, tap **Trust This Computer**, and enable **Settings → Privacy & Security → Developer Mode**. Click **Discover iPhones**.
-5. For Wi-Fi, pair over USB once, then enable Wi-Fi sync in iTunes and keep devices on the same trusted network.
+### Before you start
 
-The source repository also includes `start-windows.bat` for running from source; that path requires Python 3.11.
+- A Windows PC and one or more iPhones you own or are authorized to test.
+- For the first physical test, use an iPhone on iOS 17.4 or later. The app's adapter accepts iOS 17+, but iOS 17.0–17.3 can need additional Windows tunnel setup.
+- Install [classic iTunes for Windows](https://www.apple.com/itunes/download/win64/) once. It provides Apple's Apple Mobile Device Service, which the app uses to discover and communicate with iPhones. Apple's driver is **not** bundled in this app. You do not need to keep iTunes open for USB use.
+- Download the ZIP from the [latest GitHub release](https://github.com/adnan-laigroo/ghost-gps-multi/releases/latest). Keep the ZIP intact until you extract it.
+
+### Install and open the app
+
+1. In File Explorer, right-click `GhostGPSMulti-Windows.zip` and choose **Extract All…**.
+2. Open the extracted `GhostGPSMulti` folder.
+3. Double-click `GhostGPSMulti.exe`. Leave the other files in that folder; the app uses them when it runs.
+4. The app opens its dashboard in your browser. If it does not, leave `GhostGPSMulti.exe` running and open [`http://127.0.0.1:54326/multi`](http://127.0.0.1:54326/multi) in your browser.
+
+### Pair each iPhone over USB
+
+Do this once for each iPhone before using it over Wi-Fi.
+
+1. Connect the iPhone to the PC with a data-capable USB cable. Unlock the iPhone.
+2. When the iPhone asks, tap **Trust This Computer** and enter the device passcode. If the prompt does not appear, unplug and reconnect the phone while it is unlocked.
+3. On the iPhone, open **Settings → Privacy & Security → Developer Mode** and turn it on. Confirm the restart if prompted. After the restart, confirm that Developer Mode is enabled and reconnect the phone.
+4. In Ghost GPS Multi, stay on **Physical iPhones** and click **Discover iPhones**. Repeat the trust and Developer Mode steps for every phone you plan to test.
+5. Check that each iPhone appears as its own card and shows a paired/connected state before starting a session.
+
+Developer Mode is an Apple development setting required by the iOS developer location service. If it is missing, finish pairing the phone, reconnect it, and check **Settings → Privacy & Security** again.
+
+### Choose and apply a test location
+
+1. Select one or more iPhone cards using their checkboxes. **Select all** selects every discovered phone; **Clear** clears the selection.
+2. Choose a target in either way:
+   - Click a point on the map. The latitude and longitude fields update.
+   - Type latitude and longitude directly. Latitude must be between `-90` and `90`; longitude must be between `-180` and `180`.
+3. Optionally change **Location label** to a short description such as `QA - London`.
+4. Click **Apply to selected**. The target is assigned to each selected device. The dashboard confirms how many were updated.
+5. Click **Start selected**. Wait for the relevant device cards to show **RUNNING**. You can also start or stop one device using its individual card controls.
+6. Check the location in the app you are testing. App behavior varies: an app may cache its last location, ask for a different permission, or detect and ignore simulated locations.
+7. When finished, select the devices and click **Stop selected**. Stopping clears the simulated target for those devices.
+
+### Give different phones different targets
+
+Each phone has a separate target. To assign different locations:
+
+1. Select only the first phone, enter its coordinates, and click **Apply to selected**.
+2. Select only the next phone, enter its coordinates, and click **Apply to selected** again.
+3. Repeat for the remaining phones.
+4. Select the phones you want to run and click **Start selected**. Each device uses the target shown on its own card.
+
+To give several phones the same target, select them together and apply the target once. You can update a running phone's target by applying a new target to that selected phone.
+
+### Use Wi-Fi after initial USB pairing
+
+Wi-Fi discovery depends on Apple's device service. Pair each phone over USB first.
+
+1. Connect one iPhone by USB and open classic iTunes.
+2. Select the iPhone in iTunes, open its **Summary** page, enable **Show this iPhone when on Wi-Fi**, and click **Apply**. Repeat for every phone.
+3. Keep the PC and phones on the same trusted Wi-Fi network. Unlock the phones and allow the Wi-Fi connection to come up.
+4. Disconnect USB and click **Discover iPhones** in Ghost GPS Multi.
+
+If Wi-Fi discovery does not work, reconnect by USB and confirm the pairing and Wi-Fi sync setting. The current [pymobiledevice3 Windows documentation](https://github.com/doronz88/pymobiledevice3/blob/master/docs/installation.md) recommends classic iTunes; it notes that the Microsoft Store Apple Devices service does not discover devices over Wi-Fi.
+
+## Troubleshooting
+
+| What you see | What to try |
+| --- | --- |
+| No iPhones appear | Install classic iTunes, unlock the phone, use a data-capable cable, tap **Trust This Computer**, then click **Discover iPhones** again. |
+| A phone appears but cannot start | Confirm it is paired, enable **Settings → Privacy & Security → Developer Mode**, apply a target location, and refresh the device list. |
+| A session starts and then shows an error | Stop that device, reconnect it by USB, unlock it, click **Discover iPhones**, and try that device by itself. For initial testing, use iOS 17.4 or later. |
+| Wi-Fi phone is missing | Pair over USB first, enable Wi-Fi sync in classic iTunes, keep the phone and PC on the same network, and refresh discovery. |
+| An app still shows the real or old location | The app may cache location, lack location permission, or reject simulated coordinates. This tool cannot force every app to accept them. Stop the session before retrying. |
+| One phone works but another does not | Check the second phone's pairing, Developer Mode, iOS version, and card status independently. The multi-phone flow has not yet been verified on physical devices. |
+
+## Current limits
+
+- Physical mode uses Apple's developer simulation service. It is for authorized development and QA; it is not a permanent system-wide GPS override, and apps are free to detect or ignore it.
+- The app code supports isolated per-device workers, but physical operation has **not yet been verified on multiple iPhones**. Validate one phone first, then test two at once and confirm that stopping one does not affect the other.
+- The first physical adapter supports iOS 17 and later. iOS 17.0–17.3 may need extra Windows tunnel setup; iOS 17.4+ is the recommended first test target.
+- Windows: install classic iTunes once for Apple's device service. The release ZIP bundles this app and its runtime, but not Apple's driver. Python is not required on tester PCs.
+- The dashboard server binds to `127.0.0.1`. Device IDs and location history are not sent to a Ghost GPS Multi server. The map uses OpenStreetMap tiles and loads Leaflet assets from unpkg, so the map needs an internet connection.
 
 ## macOS quick start
+
+The Windows release is not a macOS app. To run from source on macOS, install Python 3.11 and use:
 
 ```sh
 ./start-macos.sh
@@ -31,28 +104,13 @@ python -m pip install -r requirements.txt
 python src/ghost_multi_app.py
 ```
 
-## Modes
-
-- **Physical iPhones** discovers devices exposed by Apple's usbmux service and starts one `pymobiledevice3` developer-service worker per UDID. Stopping a worker sends the corresponding clear command.
-- **Mock preview** is separate sample data. Mock devices are never presented as real iPhones and cannot control hardware.
-
-The local server binds to `127.0.0.1` only. No device IDs or location history are sent to a project server. Map tiles load from OpenStreetMap in the browser.
-
-## Requirements and current limits
-
-- iOS 17 or later for this first physical adapter.
-- iPhone paired with this computer and Developer Mode enabled.
-- Windows: classic iTunes Apple Mobile Device Service. For iOS 17.0–17.3, upstream tunnel tooling has additional Windows requirements; the initial target is iOS 26 / iOS 17.4+.
-- Windows releases are bundled with PyInstaller and run without a Python installation. The ZIP includes app files and dependencies; install Apple's device service separately.
-- Physical operation has not been verified on multiple phones yet. Validate one phone first, then two simultaneously, including disconnecting one while the other remains active.
-
 ## Project layout
 
-- `src/ghost_multi_app.py` — local web dashboard and API
+- `src/ghost_multi_app.py` — local dashboard and API
 - `src/physical_device_manager.py` — physical discovery and per-device worker lifecycle
 - `src/multi_device_manager.py` — isolated mock inventory
 - `src/templates/multi_dashboard.html`, `src/static/multi.js` — interface and map controls
 
 ## License
 
-GPL-3.0-only, matching the project's goal of an open source tool in the same space as GeoPort. See [LICENSE](LICENSE). The runtime dependency `pymobiledevice3` has its own license.
+GPL-3.0-only. See [LICENSE](LICENSE). The runtime dependency `pymobiledevice3` has its own license.

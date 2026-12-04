@@ -90,6 +90,6 @@ def set_physical_session(udid):
 
 if __name__ == '__main__':
     # Loopback-only by default: this local dashboard is not LAN-accessible.
-    if os.environ.get('GHOSTGPS_OPEN_BROWSER') == '1':
+    if getattr(sys, 'frozen', False) or os.environ.get('GHOSTGPS_OPEN_BROWSER') == '1':
         threading.Timer(1.0, lambda: webbrowser.open('http://127.0.0.1:54326/multi')).start()
     app.run(host='127.0.0.1', port=54326, debug=False)

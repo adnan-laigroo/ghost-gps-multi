@@ -4,15 +4,17 @@ A local desktop dashboard for authorized iPhone location testing with multiple d
 
 This project was informed by inspecting [GeoPort Desktop](https://github.com/GeoPortApp/geoport-desktop). The app code here is an independent implementation and does not bundle GeoPort source. GeoPort's desktop code currently uses shared device state, so it was not reused as the multi-device session engine.
 
-## Windows quick start
+## Windows quick start — bundled app
 
-1. Install **Python 3.11** from [python.org](https://www.python.org/downloads/windows/) and select **Add Python to PATH**.
-2. Install the classic [iTunes for Windows](https://www.apple.com/itunes/download/win64/) package. It provides Apple's USB device service; the Microsoft Store Apple Devices app does not discover USB-mux Wi-Fi devices reliably.
-3. Connect each iPhone by USB, unlock it, and tap **Trust This Computer**. Enable **Settings → Privacy & Security → Developer Mode** on each phone.
-4. Double-click **`start-windows.bat`**. It creates a local Python environment, installs dependencies on first run, and opens the dashboard at `http://127.0.0.1:54326/multi`.
-5. Click **Discover iPhones**. Set targets and start sessions separately, or select multiple devices to apply a shared target and start them together.
+The GitHub Actions workflow builds a Windows tester package. After the first successful build, download `GhostGPSMulti-Windows.zip` from the repository's **Actions** artifacts. A tagged release publishes the same ZIP under **Releases**.
 
-For Wi-Fi, first trust and pair each phone over USB, then enable **Show this iPhone when on Wi-Fi** in Finder (Mac) or Wi-Fi Sync in iTunes (Windows). Keep the iPhones and computer on the same trusted network. On Windows, the classic iTunes Apple Mobile Device Service is required.
+1. Install classic [iTunes for Windows](https://www.apple.com/itunes/download/win64/) once. This supplies Apple's USB and Wi-Fi device service; the app cannot bundle Apple's driver.
+2. Unzip `GhostGPSMulti-Windows.zip`.
+3. Double-click `GhostGPSMulti.exe`. It opens the dashboard automatically. **Python is not required on the test PC.**
+4. Connect each iPhone by USB, unlock it, tap **Trust This Computer**, and enable **Settings → Privacy & Security → Developer Mode**. Click **Discover iPhones**.
+5. For Wi-Fi, pair over USB once, then enable Wi-Fi sync in iTunes and keep devices on the same trusted network.
+
+The source repository also includes `start-windows.bat` for running from source; that path requires Python 3.11.
 
 ## macOS quick start
 
@@ -41,7 +43,7 @@ The local server binds to `127.0.0.1` only. No device IDs or location history ar
 - iOS 17 or later for this first physical adapter.
 - iPhone paired with this computer and Developer Mode enabled.
 - Windows: classic iTunes Apple Mobile Device Service. For iOS 17.0–17.3, upstream tunnel tooling has additional Windows requirements; the initial target is iOS 26 / iOS 17.4+.
-- Current app is a Python source app launched with a one-click Windows batch file. It is not yet a signed `.exe` installer.
+- Windows releases are bundled with PyInstaller and run without a Python installation. The ZIP includes app files and dependencies; install Apple's device service separately.
 - Physical operation has not been verified on multiple phones yet. Validate one phone first, then two simultaneously, including disconnecting one while the other remains active.
 
 ## Project layout

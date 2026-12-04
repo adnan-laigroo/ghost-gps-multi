@@ -1,4 +1,13 @@
-"""Standalone P1 mock dashboard. No physical-device control is implemented."""
+"""Ghost GPS Multi local dashboard for mock and authorized physical-device tests."""
+
+# The frozen Windows app reuses its own executable as the pymobiledevice3 CLI
+# worker, so testers only need to launch one application file.
+import sys
+
+if __name__ == '__main__' and sys.argv[1:2] == ['--pmd-cli']:
+    sys.argv.pop(1)
+    from pymobiledevice3.__main__ import main as pymobiledevice3_main
+    raise SystemExit(pymobiledevice3_main())
 
 from pathlib import Path
 import atexit
@@ -12,8 +21,8 @@ from multi_device_manager import MockDeviceManager
 from physical_device_manager import PhysicalDeviceManager
 
 
-HERE = Path(__file__).resolve().parent
-app = Flask(__name__, template_folder=str(HERE / 'templates'))
+HERE = Path(sys._MEIPASS) / 'src' if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent
+app = Flask(__name__, template_folder=str(HERE / 'templates'), static_folder=str(HERE / 'static'))
 manager = MockDeviceManager()
 physical_manager = PhysicalDeviceManager()
 atexit.register(physical_manager.shutdown)

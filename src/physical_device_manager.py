@@ -35,7 +35,10 @@ class PhysicalDeviceManager:
         self._workers: dict[str, dict] = {}
         self._log_dir = Path(tempfile.gettempdir()) / "ghost-gps-multi-logs"
         self._log_dir.mkdir(parents=True, exist_ok=True)
-        self._python = sys.executable
+        if getattr(sys, "frozen", False):
+            self._cli = [sys.executable, "--pmd-cli"]
+        else:
+            self._cli = [sys.executable, "-m", "pymobiledevice3"]
 
     def discover(self) -> list[dict]:
         """Refresh attached usbmux devices (USB and already-paired Wi-Fi)."""
@@ -165,7 +168,7 @@ class PhysicalDeviceManager:
             session_id = os.urandom(8).hex()
             log_path = self._log_dir / f"{udid.replace('/', '_')}-{session_id}.log"
             output = open(log_path, "ab", buffering=0)
-            command = [self._python, "-m", "pymobiledevice3", "developer", "dvt", "simulate-location", "set",
+            command = [*self._cli, "developer", "dvt", "simulate-location", "set",
                        "--udid", udid, "--", str(lat), str(lon)]
             try:
                 process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
@@ -236,8 +239,7 @@ class PhysicalDeviceManager:
             output.close()
         if clear:
             try:
-                result = subprocess.run([self._python, "-m", "pymobiledevice3", "developer", "dvt",
-                                         "simulate-location", "clear", "--udid", udid],
+                result = subprocess.run([*self._cli, "developer", "dvt", "simulate-location", "clear", "--udid", udid],
                                         capture_output=True, text=True, timeout=30)
                 if result.returncode != 0:
                     error = (result.stderr or result.stdout or "Could not clear simulated location")[-1000:]

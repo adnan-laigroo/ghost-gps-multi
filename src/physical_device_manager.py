@@ -1,0 +1,276 @@
+"""Physical iPhone discovery and isolated location-test workers.
+
+Uses the installed pymobiledevice3 CLI as a per-UDID worker. Each device gets its
+own subprocess, state, target and lifecycle. This avoids GeoPort's legacy shared
+module globals. The CLI uses Apple's developer-service location simulation and
+must be used only with devices you own or are authorized to test.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from copy import deepcopy
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+VERSION_RE = re.compile(r"^(\d+)(?:\.(\d+))?")
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class PhysicalDeviceManager:
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._devices: dict[str, dict] = {}
+        self._workers: dict[str, dict] = {}
+        self._log_dir = Path(tempfile.gettempdir()) / "ghost-gps-multi-logs"
+        self._log_dir.mkdir(parents=True, exist_ok=True)
+        self._python = sys.executable
+
+    def discover(self) -> list[dict]:
+        """Refresh attached usbmux devices (USB and already-paired Wi-Fi)."""
+        try:
+            from pymobiledevice3.usbmux import list_devices
+            mux_devices = asyncio.run(list_devices())
+        except RuntimeError:
+            # Flask may be embedded in a host that already owns an event loop.
+            return self.list_devices(error="Device discovery cannot run inside an active event loop")
+        except Exception as exc:
+            return self.list_devices(error=f"Device discovery failed: {exc}")
+
+        found: dict[str, dict] = {}
+        # usbmux may report one UDID over both USB and Network. Keep one logical
+        # device row and prefer its cable transport while the cable is present.
+        ordered_devices = sorted(mux_devices, key=lambda d: 0 if getattr(d, "is_usb", False) else 1)
+        for mux_device in ordered_devices:
+            udid = str(mux_device.serial)
+            if udid in found:
+                continue
+            info = self._read_device_info(udid)
+            version = info.get("ProductVersion")
+            model = info.get("ProductType") or "iPhone / iPad"
+            name = info.get("DeviceName") or f"iPhone {udid[-6:]}"
+            version_text = str(version or "Unknown")
+            worker = self._workers.get(udid)
+            found[udid] = {
+                "id": udid,
+                "udid": udid,
+                "name": name,
+                "model": model,
+                "ios_version": version_text,
+                "transport": getattr(mux_device, "connection_type", "Unknown"),
+                "connection_status": "connected",
+                "pairing_status": info.get("pairing_status", "unknown"),
+                "simulation_status": (worker or {}).get("status", "stopped"),
+                "latitude": (worker or {}).get("latitude"),
+                "longitude": (worker or {}).get("longitude"),
+                "location_label": (worker or {}).get("label") or "No test target",
+                "session_id": (worker or {}).get("session_id"),
+                "last_seen": utc_now(),
+                "mode": "physical",
+                "error": info.get("error") or (worker or {}).get("error"),
+            }
+        with self._lock:
+            # Keep active sessions visible if a brief discovery miss occurs.
+            for udid, worker in self._workers.items():
+                if udid not in found and worker.get("status") in {"starting", "running", "stopping", "error"}:
+                    previous = self._devices.get(udid, {})
+                    found[udid] = {**previous, **self._public_worker(udid, worker), "connection_status": "disconnected"}
+            self._devices = found
+            return deepcopy(list(found.values()))
+
+    def _read_device_info(self, udid: str) -> dict:
+        async def query():
+            from pymobiledevice3.lockdown import create_using_usbmux
+            client = await create_using_usbmux(serial=udid, autopair=False)
+            try:
+                return client.short_info
+            finally:
+                await client.close()
+        try:
+            info = asyncio.run(query())
+            info["pairing_status"] = "paired"
+            return info
+        except Exception as exc:
+            return {"pairing_status": "not confirmed", "error": str(exc)[:300]}
+
+    def list_devices(self, error: str | None = None) -> list[dict]:
+        with self._lock:
+            values = deepcopy(list(self._devices.values()))
+        if error:
+            for value in values:
+                value["error"] = error
+        return values
+
+    @staticmethod
+    def _validate_location(latitude, longitude) -> tuple[float, float]:
+        try:
+            lat, lon = float(latitude), float(longitude)
+        except (TypeError, ValueError):
+            raise ValueError("Latitude and longitude must be numbers")
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError("Coordinates are outside valid latitude/longitude bounds")
+        return lat, lon
+
+    def set_location(self, udid: str, latitude, longitude, label: str | None = None) -> dict:
+        lat, lon = self._validate_location(latitude, longitude)
+        with self._lock:
+            if udid not in self._devices:
+                raise KeyError("Physical device not found. Refresh the device list first.")
+            worker = self._workers.setdefault(udid, {})
+            worker.update(latitude=lat, longitude=lon, label=str(label or "Custom point")[:80], error=None)
+            running = worker.get("status") in {"starting", "running"}
+        if running:
+            # Replace the live target in this device's worker only.
+            self._stop_one(udid, clear=True)
+            self._start_one(udid)
+        with self._lock:
+            return self._public_device(udid)
+
+    def set_session(self, udid: str, active: bool) -> dict:
+        with self._lock:
+            if udid not in self._devices:
+                raise KeyError("Physical device not found. Refresh the device list first.")
+            device = self._devices[udid]
+            if active and device.get("pairing_status") != "paired":
+                raise ValueError("Pair this iPhone with the Mac first. Unlock it and accept Trust This Computer, then refresh.")
+            if active and device.get("latitude") is None:
+                raise ValueError("Set a target location before starting a session")
+        if active:
+            return self._start_one(udid)
+        return self._stop_one(udid, clear=True)
+
+    def _start_one(self, udid: str) -> dict:
+        with self._lock:
+            existing = self._workers.get(udid, {})
+            if existing.get("status") in {"starting", "running"} and existing.get("process") and existing["process"].poll() is None:
+                return self._public_device(udid)
+            device = self._devices[udid]
+            version = VERSION_RE.match(device.get("ios_version", ""))
+            if not version or int(version.group(1)) < 17:
+                raise ValueError("This first physical adapter supports iOS 17 and later")
+            lat, lon = existing.get("latitude"), existing.get("longitude")
+            if lat is None or lon is None:
+                raise ValueError("Set a target location before starting a session")
+            session_id = os.urandom(8).hex()
+            log_path = self._log_dir / f"{udid.replace('/', '_')}-{session_id}.log"
+            output = open(log_path, "ab", buffering=0)
+            command = [self._python, "-m", "pymobiledevice3", "developer", "dvt", "simulate-location", "set",
+                       "--udid", udid, "--", str(lat), str(lon)]
+            try:
+                process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            except Exception:
+                output.close()
+                raise
+            worker = {"process": process, "output": output, "log_path": str(log_path), "status": "starting",
+                      "session_id": session_id, "latitude": lat, "longitude": lon,
+                      "label": existing.get("label"), "error": None, "started_at": utc_now()}
+            self._workers[udid] = worker
+            thread = threading.Thread(target=self._watch_process, args=(udid, session_id), daemon=True,
+                                      name=f"gps-{udid[-6:]}")
+            worker["thread"] = thread
+            thread.start()
+            return self._public_device(udid)
+
+    def _watch_process(self, udid: str, session_id: str) -> None:
+        time.sleep(2.0)
+        with self._lock:
+            worker = self._workers.get(udid)
+            if not worker or worker.get("session_id") != session_id:
+                return
+            process = worker.get("process")
+            if process is None:
+                return
+            if process.poll() is None:
+                worker["status"] = "running"
+                return
+            code = process.returncode
+            worker["status"] = "error"
+            worker["error"] = self._read_log(worker.get("log_path"), 1000) or f"Location worker exited ({code})"
+            if worker.get("output"):
+                worker["output"].close()
+                worker["output"] = None
+
+    @staticmethod
+    def _read_log(path: str | None, limit: int = 1000) -> str | None:
+        if not path:
+            return None
+        try:
+            return Path(path).read_text(errors="replace")[-limit:].strip() or None
+        except OSError:
+            return None
+
+    def _stop_one(self, udid: str, clear: bool) -> dict:
+        with self._lock:
+            worker = self._workers.get(udid)
+            if not worker:
+                if udid not in self._devices:
+                    raise KeyError("Physical device not found")
+                return self._public_device(udid)
+            worker["status"] = "stopping"
+            process = worker.get("process")
+            output = worker.get("output")
+        error = None
+        if process and process.poll() is None:
+            try:
+                process.send_signal(signal.SIGINT)
+                process.wait(timeout=6)
+            except (OSError, subprocess.TimeoutExpired):
+                process.terminate()
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=2)
+        if output:
+            output.close()
+        if clear:
+            try:
+                result = subprocess.run([self._python, "-m", "pymobiledevice3", "developer", "dvt",
+                                         "simulate-location", "clear", "--udid", udid],
+                                        capture_output=True, text=True, timeout=30)
+                if result.returncode != 0:
+                    error = (result.stderr or result.stdout or "Could not clear simulated location")[-1000:]
+            except subprocess.TimeoutExpired:
+                error = "Timed out while clearing simulated location"
+        with self._lock:
+            previous = self._workers.get(udid, {})
+            previous.update(status="error" if error else "stopped", session_id=None, process=None, output=None,
+                            error=error, stopped_at=utc_now())
+            return self._public_device(udid)
+
+    def _public_worker(self, udid: str, worker: dict) -> dict:
+        device = self._devices.get(udid, {})
+        return {
+            "id": udid, "udid": udid, "name": device.get("name", f"iPhone {udid[-6:]}"),
+            "model": device.get("model", "iPhone"), "ios_version": device.get("ios_version", "Unknown"),
+            "transport": device.get("transport", "Unknown"), "connection_status": device.get("connection_status", "connected"),
+            "pairing_status": device.get("pairing_status", "unknown"), "simulation_status": worker.get("status", "stopped"),
+            "latitude": worker.get("latitude"), "longitude": worker.get("longitude"),
+            "location_label": worker.get("label") or "No test target", "session_id": worker.get("session_id"),
+            "last_seen": utc_now(), "mode": "physical", "error": worker.get("error"),
+        }
+
+    def _public_device(self, udid: str) -> dict:
+        with self._lock:
+            return self._public_worker(udid, self._workers.get(udid, {}))
+
+    def shutdown(self) -> None:
+        with self._lock:
+            active = [udid for udid, worker in self._workers.items()
+                      if worker.get("status") in {"starting", "running", "stopping"}]
+        for udid in active:
+            try:
+                self._stop_one(udid, clear=True)
+            except Exception:
+                pass

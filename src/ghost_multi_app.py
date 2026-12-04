@@ -1,0 +1,86 @@
+"""Standalone P1 mock dashboard. No physical-device control is implemented."""
+
+from pathlib import Path
+import atexit
+import os
+import threading
+import webbrowser
+
+from flask import Flask, jsonify, render_template, request
+
+from multi_device_manager import MockDeviceManager
+from physical_device_manager import PhysicalDeviceManager
+
+
+HERE = Path(__file__).resolve().parent
+app = Flask(__name__, template_folder=str(HERE / 'templates'))
+manager = MockDeviceManager()
+physical_manager = PhysicalDeviceManager()
+atexit.register(physical_manager.shutdown)
+
+
+@app.get('/')
+@app.get('/multi')
+def dashboard():
+    return render_template('multi_dashboard.html')
+
+
+@app.get('/api/mock/devices')
+def mock_devices():
+    return jsonify({'mode': 'mock', 'devices': manager.list_devices()})
+
+
+@app.post('/api/mock/devices/<udid>/location')
+def set_mock_location(udid):
+    data = request.get_json(silent=True) or {}
+    try:
+        device = manager.set_location(udid, data.get('latitude'), data.get('longitude'), data.get('label'))
+        return jsonify({'mode': 'mock', 'device': device})
+    except (KeyError, ValueError) as exc:
+        return jsonify({'error': str(exc)}), 400
+
+
+@app.post('/api/mock/devices/<udid>/session')
+def set_mock_session(udid):
+    data = request.get_json(silent=True) or {}
+    action = data.get('action')
+    if action not in {'start', 'stop'}:
+        return jsonify({'error': "action must be 'start' or 'stop'"}), 400
+    try:
+        return jsonify({'mode': 'mock', 'device': manager.set_session(udid, action == 'start')})
+    except KeyError as exc:
+        return jsonify({'error': str(exc)}), 404
+
+
+@app.get('/api/physical/devices')
+def physical_devices():
+    return jsonify({'mode': 'physical', 'devices': physical_manager.discover()})
+
+
+@app.post('/api/physical/devices/<udid>/location')
+def set_physical_location(udid):
+    data = request.get_json(silent=True) or {}
+    try:
+        return jsonify({'mode': 'physical', 'device': physical_manager.set_location(
+            udid, data.get('latitude'), data.get('longitude'), data.get('label'))})
+    except (KeyError, ValueError) as exc:
+        return jsonify({'error': str(exc)}), 400
+
+
+@app.post('/api/physical/devices/<udid>/session')
+def set_physical_session(udid):
+    data = request.get_json(silent=True) or {}
+    action = data.get('action')
+    if action not in {'start', 'stop'}:
+        return jsonify({'error': "action must be 'start' or 'stop'"}), 400
+    try:
+        return jsonify({'mode': 'physical', 'device': physical_manager.set_session(udid, action == 'start')})
+    except (KeyError, ValueError) as exc:
+        return jsonify({'error': str(exc)}), 400
+
+
+if __name__ == '__main__':
+    # Loopback-only by default: this local dashboard is not LAN-accessible.
+    if os.environ.get('GHOSTGPS_OPEN_BROWSER') == '1':
+        threading.Timer(1.0, lambda: webbrowser.open('http://127.0.0.1:54326/multi')).start()
+    app.run(host='127.0.0.1', port=54326, debug=False)

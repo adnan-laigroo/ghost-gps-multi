@@ -1,0 +1,35 @@
+name: Windows tester package
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install and package
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          Compress-Archive -Path README.md,LICENSE,requirements.txt,start-windows.bat,src -DestinationPath GhostGPSMulti-Windows.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GhostGPSMulti-Windows
+          path: GhostGPSMulti-Windows.zip
+      - name: Publish tagged tester bundle
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: gh release create "${{ github.ref_name }}" GhostGPSMulti-Windows.zip --title "Ghost GPS Multi ${{ github.ref_name }}" --notes "Windows source tester bundle. Install classic iTunes and Python 3.11, unzip, then run start-windows.bat."

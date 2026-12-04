@@ -1,0 +1,2 @@
+Flask>=3.1,<4
+pymobiledevice3>=11.69.1,<12

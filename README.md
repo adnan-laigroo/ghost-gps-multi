@@ -72,6 +72,7 @@ If Wi-Fi discovery does not work, reconnect by USB and confirm the pairing and W
 
 | What you see | What to try |
 | --- | --- |
+| `FileNotFoundError` mentioning `pykdebugparser\trace.codes` | Download the newest Windows ZIP and extract it into a fresh folder. The release workflow now checks this bundled file and starts the frozen location command before publishing. |
 | `FileNotFoundError` mentioning `pymobiledevice3\cache\DeveloperDiskImages` | Download the newest Windows ZIP, extract it into a new folder, and launch the EXE from that folder. This is a bundled dependency file error; reinstalling iTunes or changing the phone settings will not fix it. |
 | No iPhones appear | Install classic iTunes, unlock the phone, use a data-capable cable, tap **Trust This Computer**, then click **Discover iPhones** again. |
 | A phone appears but cannot start | Confirm it is paired, enable **Settings → Privacy & Security → Developer Mode**, apply a target location, and refresh the device list. |

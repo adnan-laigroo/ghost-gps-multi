@@ -37,8 +37,10 @@ class PhysicalDeviceManager:
         self._log_dir.mkdir(parents=True, exist_ok=True)
         if getattr(sys, "frozen", False):
             self._cli = [sys.executable, "--pmd-cli"]
+            self._location_cli = [sys.executable, "--pmd-location-cli"]
         else:
             self._cli = [sys.executable, "-m", "pymobiledevice3"]
+            self._location_cli = [sys.executable, str(Path(__file__).with_name("ghost_multi_app.py")), "--pmd-location-cli"]
 
     def discover(self) -> list[dict]:
         """Refresh attached usbmux devices (USB and already-paired Wi-Fi)."""
@@ -168,7 +170,7 @@ class PhysicalDeviceManager:
             session_id = os.urandom(8).hex()
             log_path = self._log_dir / f"{udid.replace('/', '_')}-{session_id}.log"
             output = open(log_path, "ab", buffering=0)
-            command = [*self._cli, "developer", "dvt", "simulate-location", "set",
+            command = [*self._location_cli, "developer", "dvt", "simulate-location", "set",
                        "--udid", udid, "--", str(lat), str(lon)]
             try:
                 process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
@@ -187,6 +189,7 @@ class PhysicalDeviceManager:
 
     def _watch_process(self, udid: str, session_id: str) -> None:
         deadline = time.monotonic() + 60
+        ready_marker = "Ghost GPS Multi keep-alive active:"
         while time.monotonic() < deadline:
             with self._lock:
                 worker = self._workers.get(udid)
@@ -200,7 +203,7 @@ class PhysicalDeviceManager:
 
             log = self._read_log(log_path, 4000) or ""
             if code is not None:
-                error = log or f"Location worker exited ({code}) before confirming the simulated location"
+                error = log or f"Location worker exited ({code}) before confirming its refresh loop"
                 with self._lock:
                     worker = self._workers.get(udid)
                     if worker and worker.get("session_id") == session_id and worker.get("status") == "starting":
@@ -211,43 +214,73 @@ class PhysicalDeviceManager:
                             worker["output"] = None
                 return
 
-            if "Press Ctrl+C to send" in log:
+            if ready_marker in log:
                 with self._lock:
                     worker = self._workers.get(udid)
                     if worker and worker.get("session_id") == session_id and worker.get("status") == "starting":
                         worker["status"] = "running"
                         worker["error"] = None
-                return
+                break
 
             time.sleep(0.25)
 
         with self._lock:
             worker = self._workers.get(udid)
-            if not worker or worker.get("session_id") != session_id or worker.get("status") != "starting":
+            if not worker or worker.get("session_id") != session_id:
                 return
-            process = worker.get("process")
-            output = worker.get("output")
-            log_path = worker.get("log_path")
-            worker["status"] = "stopping"
+            if worker.get("status") == "starting":
+                process = worker.get("process")
+                output = worker.get("output")
+                log_path = worker.get("log_path")
+                worker["status"] = "stopping"
+            else:
+                process = None
+                output = None
+                log_path = None
 
-        if process and process.poll() is None:
-            try:
-                process.terminate()
+        if process is not None:
+            if process.poll() is None:
                 try:
-                    process.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=2)
-            except OSError:
-                pass
-        if output:
-            output.close()
+                    process.terminate()
+                    try:
+                        process.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=2)
+                except OSError:
+                    pass
+            if output:
+                output.close()
+            error = self._read_log(log_path, 1000) or "Timed out waiting for the location refresh loop to start"
+            with self._lock:
+                worker = self._workers.get(udid)
+                if worker and worker.get("session_id") == session_id and worker.get("status") == "stopping":
+                    worker.update(status="error", error=error, process=None, output=None)
+            return
 
-        error = self._read_log(log_path, 1000) or "Timed out waiting for the location service to confirm the simulated target"
-        with self._lock:
-            worker = self._workers.get(udid)
-            if worker and worker.get("session_id") == session_id:
-                worker.update(status="error", error=error, process=None, output=None)
+        # Keep watching after startup so a later DVT/USB failure cannot leave a
+        # stale RUNNING badge on the dashboard.
+        while True:
+            with self._lock:
+                worker = self._workers.get(udid)
+                if not worker or worker.get("session_id") != session_id or worker.get("status") != "running":
+                    return
+                process = worker.get("process")
+                log_path = worker.get("log_path")
+                output = worker.get("output")
+            if process is None:
+                return
+            code = process.poll()
+            if code is not None:
+                error = self._read_log(log_path, 4000) or f"Location refresh worker exited unexpectedly ({code})"
+                if output:
+                    output.close()
+                with self._lock:
+                    worker = self._workers.get(udid)
+                    if worker and worker.get("session_id") == session_id and worker.get("status") == "running":
+                        worker.update(status="error", error=error, process=None, output=None)
+                return
+            time.sleep(0.25)
 
     @staticmethod
     def _read_log(path: str | None, limit: int = 1000) -> str | None:

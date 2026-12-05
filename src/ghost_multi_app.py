@@ -16,6 +16,40 @@ if __name__ == '__main__' and sys.argv[1:2] == ['--pmd-cli']:
     from pymobiledevice3.__main__ import main as pymobiledevice3_main
     raise SystemExit(pymobiledevice3_main())
 
+if __name__ == '__main__' and sys.argv[1:2] == ['--pmd-location-cli']:
+    # Keep the DVT channel open and refresh the exact selected target during
+    # longer QA sessions. The stock CLI sends one fix, then only waits.
+    sys.argv.pop(1)
+    import asyncio
+
+    from pymobiledevice3.cli.developer.dvt import simulate_location as dvt_location_cli
+    from pymobiledevice3.services.dvt.instruments.location_simulation import LocationSimulation
+
+    _original_location_set = LocationSimulation.set
+    _active_simulation = {'service': None, 'latitude': None, 'longitude': None}
+
+    async def _record_location_set(self, latitude, longitude):
+        await _original_location_set(self, latitude, longitude)
+        _active_simulation.update(service=self, latitude=latitude, longitude=longitude)
+
+    async def _refresh_location_until_stopped():
+        print('Ghost GPS Multi keep-alive active: refreshing the selected coordinates every 1.5 seconds.', flush=True)
+        while True:
+            await asyncio.sleep(1.5)
+            service = _active_simulation['service']
+            if service is not None:
+                await _original_location_set(
+                    service,
+                    _active_simulation['latitude'],
+                    _active_simulation['longitude'],
+                )
+
+    LocationSimulation.set = _record_location_set
+    dvt_location_cli.OSUTILS.wait_return = _refresh_location_until_stopped
+
+    from pymobiledevice3.__main__ import main as pymobiledevice3_main
+    raise SystemExit(pymobiledevice3_main())
+
 from pathlib import Path
 import atexit
 import os

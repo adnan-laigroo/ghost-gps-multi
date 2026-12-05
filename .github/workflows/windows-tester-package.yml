@@ -42,6 +42,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "Bundled location CLI smoke check failed with exit code $LASTEXITCODE"
           }
+          & "dist\GhostGPSMulti\GhostGPSMulti.exe" --pmd-location-cli developer dvt simulate-location set --help
+          if ($LASTEXITCODE -ne 0) {
+            throw "Bundled location refresh CLI smoke check failed with exit code $LASTEXITCODE"
+          }
 
       - name: Package Windows app
         shell: pwsh

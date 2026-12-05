@@ -42,7 +42,7 @@ Developer Mode is an Apple development setting required by the iOS developer loc
    - Type latitude and longitude directly. Latitude must be between `-90` and `90`; longitude must be between `-180` and `180`.
 3. Optionally change **Location label** to a short description such as `QA - London`.
 4. Click **Apply to selected**. The target is assigned to each selected device. The dashboard confirms how many were updated.
-5. Click **Start selected**. Wait for the relevant device cards to show **RUNNING**. You can also start or stop one device using its individual card controls.
+5. Click **Start selected**. Wait for the relevant device cards to show **RUNNING**. The worker re-sends the exact selected coordinates every 1.5 seconds over the same DVT session, and reports an error if that worker exits. You can also start or stop one device using its individual card controls.
 6. Check the location in the app you are testing. App behavior varies: an app may cache its last location, ask for a different permission, or detect and ignore simulated locations.
 7. When finished, select the devices and click **Stop selected**. Stopping clears the simulated target for those devices.
 
@@ -84,7 +84,7 @@ If Wi-Fi discovery does not work, reconnect by USB and confirm the pairing and W
 
 ## Current limits
 
-- Physical mode uses Apple's developer simulation service. It is for authorized development and QA; it is not a permanent system-wide GPS override, and apps are free to detect or ignore it.
+- Physical mode uses Apple's developer simulation service. It is for authorized development and QA; it is not a permanent override of the physical GPS signal, and apps are free to detect or ignore simulated locations. The worker re-sends each fixed target every 1.5 seconds while its session remains connected.
 - The app code supports isolated per-device workers, but physical operation has **not yet been verified on multiple iPhones**. Validate one phone first, then test two at once and confirm that stopping one does not affect the other.
 - The first physical adapter supports iOS 17 and later. iOS 17.0–17.3 may need extra Windows tunnel setup; iOS 17.4+ is the recommended first test target.
 - Windows: install classic iTunes once for Apple's device service. The release ZIP bundles this app and its runtime, but not Apple's driver. Python is not required on tester PCs.

@@ -72,6 +72,7 @@ If Wi-Fi discovery does not work, reconnect by USB and confirm the pairing and W
 
 | What you see | What to try |
 | --- | --- |
+| `FileNotFoundError` mentioning `pymobiledevice3\cache\DeveloperDiskImages` | Download the newest Windows ZIP, extract it into a new folder, and launch the EXE from that folder. This is a bundled dependency file error; reinstalling iTunes or changing the phone settings will not fix it. |
 | No iPhones appear | Install classic iTunes, unlock the phone, use a data-capable cable, tap **Trust This Computer**, then click **Discover iPhones** again. |
 | A phone appears but cannot start | Confirm it is paired, enable **Settings → Privacy & Security → Developer Mode**, apply a target location, and refresh the device list. |
 | A session starts and then shows an error | Stop that device, reconnect it by USB, unlock it, click **Discover iPhones**, and try that device by itself. For initial testing, use iOS 17.4 or later. |

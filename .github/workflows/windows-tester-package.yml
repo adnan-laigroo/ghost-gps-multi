@@ -21,7 +21,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt pyinstaller
-          python -m PyInstaller --noconfirm --clean --onedir --name GhostGPSMulti --collect-all pymobiledevice3 --collect-all developer_disk_image --collect-all pyimg4 --collect-all pykdebugparser --copy-metadata pymobiledevice3 --copy-metadata developer_disk_image --copy-metadata pyimg4 --copy-metadata pykdebugparser --add-data "src/templates;src/templates" --add-data "src/static;src/static" src/ghost_multi_app.py
+          python -m PyInstaller --noconfirm --clean --onedir --name GhostGPSMulti --collect-all pymobiledevice3 --collect-all developer_disk_image --collect-all pyimg4 --collect-all pykdebugparser --collect-all pytun_pmd3 --copy-metadata pymobiledevice3 --copy-metadata developer_disk_image --copy-metadata pyimg4 --copy-metadata pykdebugparser --copy-metadata pytun-pmd3 --add-data "src/templates;src/templates" --add-data "src/static;src/static" src/ghost_multi_app.py
 
       - name: Smoke-check bundled location command
         shell: pwsh
@@ -29,6 +29,14 @@ jobs:
           $traceCodes = "dist\GhostGPSMulti\_internal\pykdebugparser\trace.codes"
           if (-not (Test-Path -LiteralPath $traceCodes -PathType Leaf)) {
             throw "Missing bundled pykdebugparser data file: $traceCodes"
+          }
+          $wintunDll = "dist\GhostGPSMulti\_internal\pytun_pmd3\wintun\bin\amd64\wintun.dll"
+          if (-not (Test-Path -LiteralPath $wintunDll -PathType Leaf)) {
+            throw "Missing bundled Wintun DLL: $wintunDll"
+          }
+          & "dist\GhostGPSMulti\GhostGPSMulti.exe" --bundle-smoke-check
+          if ($LASTEXITCODE -ne 0) {
+            throw "Bundled Wintun load check failed with exit code $LASTEXITCODE"
           }
           & "dist\GhostGPSMulti\GhostGPSMulti.exe" --pmd-cli developer dvt simulate-location set --help
           if ($LASTEXITCODE -ne 0) {
@@ -49,4 +57,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
-        run: gh release create "${{ github.ref_name }}" GhostGPSMulti-Windows.zip --title "Ghost GPS Multi ${{ github.ref_name }}" --notes "Windows release smoke-checks the bundled location CLI and required parser data before publishing. Unzip, install classic iTunes for the Apple Mobile Device Service, then double-click GhostGPSMulti.exe. No Python install is required. A physical iPhone is not attached to the build runner, so device operation still needs local verification."
+        run: gh release create "${{ github.ref_name }}" GhostGPSMulti-Windows.zip --title "Ghost GPS Multi ${{ github.ref_name }}" --notes "Windows release verifies parser data and loads the bundled Wintun DLL before smoke-checking the location CLI and publishing. Unzip, install classic iTunes for the Apple Mobile Device Service, then double-click GhostGPSMulti.exe. No Python install is required. A physical iPhone is not attached to the build runner, so device operation still needs local verification."

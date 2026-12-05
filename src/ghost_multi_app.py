@@ -4,6 +4,13 @@
 # worker, so testers only need to launch one application file.
 import sys
 
+if __name__ == '__main__' and sys.argv[1:2] == ['--bundle-smoke-check']:
+    # CI uses the frozen executable to prove PyInstaller bundled Wintun and that
+    # the Windows tunnel dependency can load without requiring a connected iPhone.
+    import pytun_pmd3  # noqa: F401
+    print('Windows tunnel runtime loaded')
+    raise SystemExit(0)
+
 if __name__ == '__main__' and sys.argv[1:2] == ['--pmd-cli']:
     sys.argv.pop(1)
     from pymobiledevice3.__main__ import main as pymobiledevice3_main

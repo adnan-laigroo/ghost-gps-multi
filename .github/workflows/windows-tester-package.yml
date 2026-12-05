@@ -22,7 +22,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt pyinstaller
-          python -m PyInstaller --noconfirm --clean --onedir --name GhostGPSMulti --collect-all pymobiledevice3 --add-data "src/templates;src/templates" --add-data "src/static;src/static" src/ghost_multi_app.py
+          python -m PyInstaller --noconfirm --clean --onedir --name GhostGPSMulti --collect-all pymobiledevice3 --copy-metadata pymobiledevice3 --copy-metadata pyimg4 --add-data "src/templates;src/templates" --add-data "src/static;src/static" src/ghost_multi_app.py
           Copy-Item README.md,LICENSE dist\GhostGPSMulti\
           Compress-Archive -Path dist\GhostGPSMulti\* -DestinationPath GhostGPSMulti-Windows.zip -Force
       - uses: actions/upload-artifact@v4

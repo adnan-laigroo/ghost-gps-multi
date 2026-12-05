@@ -186,23 +186,68 @@ class PhysicalDeviceManager:
             return self._public_device(udid)
 
     def _watch_process(self, udid: str, session_id: str) -> None:
-        time.sleep(2.0)
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            with self._lock:
+                worker = self._workers.get(udid)
+                if not worker or worker.get("session_id") != session_id or worker.get("status") != "starting":
+                    return
+                process = worker.get("process")
+                log_path = worker.get("log_path")
+                if process is None:
+                    return
+                code = process.poll()
+
+            log = self._read_log(log_path, 4000) or ""
+            if code is not None:
+                error = log or f"Location worker exited ({code}) before confirming the simulated location"
+                with self._lock:
+                    worker = self._workers.get(udid)
+                    if worker and worker.get("session_id") == session_id and worker.get("status") == "starting":
+                        worker["status"] = "error"
+                        worker["error"] = error
+                        if worker.get("output"):
+                            worker["output"].close()
+                            worker["output"] = None
+                return
+
+            if "Press Ctrl+C to send" in log:
+                with self._lock:
+                    worker = self._workers.get(udid)
+                    if worker and worker.get("session_id") == session_id and worker.get("status") == "starting":
+                        worker["status"] = "running"
+                        worker["error"] = None
+                return
+
+            time.sleep(0.25)
+
         with self._lock:
             worker = self._workers.get(udid)
-            if not worker or worker.get("session_id") != session_id:
+            if not worker or worker.get("session_id") != session_id or worker.get("status") != "starting":
                 return
             process = worker.get("process")
-            if process is None:
-                return
-            if process.poll() is None:
-                worker["status"] = "running"
-                return
-            code = process.returncode
-            worker["status"] = "error"
-            worker["error"] = self._read_log(worker.get("log_path"), 1000) or f"Location worker exited ({code})"
-            if worker.get("output"):
-                worker["output"].close()
-                worker["output"] = None
+            output = worker.get("output")
+            log_path = worker.get("log_path")
+            worker["status"] = "stopping"
+
+        if process and process.poll() is None:
+            try:
+                process.terminate()
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=2)
+            except OSError:
+                pass
+        if output:
+            output.close()
+
+        error = self._read_log(log_path, 1000) or "Timed out waiting for the location service to confirm the simulated target"
+        with self._lock:
+            worker = self._workers.get(udid)
+            if worker and worker.get("session_id") == session_id:
+                worker.update(status="error", error=error, process=None, output=None)
 
     @staticmethod
     def _read_log(path: str | None, limit: int = 1000) -> str | None:

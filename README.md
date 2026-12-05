@@ -76,7 +76,7 @@ If Wi-Fi discovery does not work, reconnect by USB and confirm the pairing and W
 | A phone appears but cannot start | Confirm it is paired, enable **Settings → Privacy & Security → Developer Mode**, apply a target location, and refresh the device list. |
 | A session starts and then shows an error | Stop that device, reconnect it by USB, unlock it, click **Discover iPhones**, and try that device by itself. For initial testing, use iOS 17.4 or later. |
 | Wi-Fi phone is missing | Pair over USB first, enable Wi-Fi sync in classic iTunes, keep the phone and PC on the same network, and refresh discovery. |
-| An app still shows the real or old location | The app may cache location, lack location permission, or reject simulated coordinates. This tool cannot force every app to accept them. Stop the session before retrying. |
+| Another app still shows the real or old location | Keep the session running, force-quit and reopen the app being tested, and confirm that iPhone **Location Services** and that app's location permission (including **Precise Location**, if offered) are enabled. Try Apple Maps as a second check. If the Ghost GPS card never reaches **RUNNING** or shows an error, use the error shown on the card to diagnose the developer service. Apps can detect or ignore simulated locations. |
 | One phone works but another does not | Check the second phone's pairing, Developer Mode, iOS version, and card status independently. The multi-phone flow has not yet been verified on physical devices. |
 
 ## Current limits

@@ -1,4 +1,4 @@
-const map = L.map('map', {zoomControl:false}).setView([22, 12], 2);
+const map = L.map('map', {zoomControl:false, worldCopyJump:true}).setView([22, 12], 2);
 L.control.zoom({position:'bottomright'}).addTo(map);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OpenStreetMap contributors'}).addTo(map);
 const markers = new Map();
@@ -18,6 +18,23 @@ function toast(message, error=false) {
 }
 function safe(text) {
   return String(text ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function normalizeLongitude(longitude) {
+  return ((longitude + 180) % 360 + 360) % 360 - 180;
+}
+function readTargetCoordinates() {
+  const latitude = Number(document.getElementById('latitude').value);
+  const longitude = Number(document.getElementById('longitude').value);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    throw new Error('Enter valid numeric coordinates');
+  }
+  if (latitude < -90 || latitude > 90) {
+    throw new Error(`Latitude ${latitude} is outside -90 to 90`);
+  }
+  if (longitude < -180 || longitude > 180) {
+    throw new Error(`Longitude ${longitude} is outside -180 to 180`);
+  }
+  return {latitude, longitude};
 }
 function updateModeChrome() {
   const physical = activeMode === 'physical';
@@ -107,12 +124,9 @@ async function session(id,action,refresh=true) {
     return {id,ok:true};
   } catch (error) { return {id,ok:false,error:error.message}; }
 }
-async function setPoint(id) {
-  const latitude = Number(document.getElementById('latitude').value);
-  const longitude = Number(document.getElementById('longitude').value);
+async function setPoint(id, coordinates) {
   const label = document.getElementById('label').value;
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) throw new Error('Enter valid numeric coordinates');
-  const response = await fetch(endpointFor('location',id), {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({latitude,longitude,label})});
+  const response = await fetch(endpointFor('location',id), {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...coordinates,label})});
   const data = await response.json();
   if (!response.ok) throw new Error(`${devices.find(d=>d.udid===id)?.name || id}: ${data.error || 'Could not set target'}`);
   return {id,ok:true};
@@ -138,24 +152,28 @@ document.getElementById('device-list').addEventListener('click', async event => 
 });
 document.getElementById('apply-target').onclick = async () => {
   if (!selected.size) { toast('Select one or more devices first',true); return; }
-  const results = await Promise.all([...selected].map(setPoint).map(p => p.catch(error => ({ok:false,error:error.message}))));
+  let coordinates;
+  try { coordinates = readTargetCoordinates(); }
+  catch (error) { toast(error.message,true); return; }
+  const results = await Promise.all([...selected].map(id => setPoint(id,coordinates).catch(error => ({ok:false,error:error.message}))));
   const successes = results.filter(result => result.ok).length;
   const failures = results.filter(result => !result.ok);
-  const lat = Number(document.getElementById('latitude').value), lon = Number(document.getElementById('longitude').value);
-  if (Number.isFinite(lat) && Number.isFinite(lon)) {
-    if (targetMarker) targetMarker.setLatLng([lat,lon]);
-    else targetMarker = L.circleMarker([lat,lon],{radius:8,color:'#6daaff',fillColor:'#6daaff',fillOpacity:.8,weight:2}).addTo(map);
-    targetMarker.bindPopup(`${safe(document.getElementById('label').value)} · target`);
-  }
+  const {latitude,longitude} = coordinates;
+  if (targetMarker) targetMarker.setLatLng([latitude,longitude]);
+  else targetMarker = L.circleMarker([latitude,longitude],{radius:8,color:'#6daaff',fillColor:'#6daaff',fillOpacity:.8,weight:2}).addTo(map);
+  targetMarker.bindPopup(`${safe(document.getElementById('label').value)} · target`);
   await load();
   toast(failures.length ? `${successes} updated; ${failures.length} failed: ${failures[0].error}` : `Target assigned independently to ${successes} device${successes===1?'':'s'}`, failures.length>0);
 };
 map.on('click', event => {
-  document.getElementById('latitude').value = event.latlng.lat.toFixed(6);
-  document.getElementById('longitude').value = event.latlng.lng.toFixed(6);
+  const latitude = event.latlng.lat;
+  const longitude = normalizeLongitude(event.latlng.lng);
+  const point = L.latLng(latitude,longitude);
+  document.getElementById('latitude').value = latitude.toFixed(6);
+  document.getElementById('longitude').value = longitude.toFixed(6);
   document.getElementById('label').value = 'Map selection';
-  if (targetMarker) targetMarker.setLatLng(event.latlng);
-  else targetMarker = L.circleMarker(event.latlng,{radius:8,color:'#6daaff',fillColor:'#6daaff',fillOpacity:.8,weight:2}).addTo(map);
+  if (targetMarker) targetMarker.setLatLng(point);
+  else targetMarker = L.circleMarker(point,{radius:8,color:'#6daaff',fillColor:'#6daaff',fillOpacity:.8,weight:2}).addTo(map);
 });
 document.getElementById('refresh').onclick = load;
 document.getElementById('select-all').onclick = () => { selected = new Set(devices.map(d=>d.udid)); render(); };

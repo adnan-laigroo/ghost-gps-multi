@@ -24,6 +24,36 @@ from pathlib import Path
 VERSION_RE = re.compile(r"^(\d+)(?:\.(\d+))?")
 
 
+def stop_location_process(process, windows: bool | None = None) -> str | None:
+    """Ask a location worker to close cleanly; force-stop only if that fails."""
+    if process is None or process.poll() is not None:
+        return None
+    if windows is None:
+        windows = os.name == "nt"
+    try:
+        if windows:
+            if process.stdin is None:
+                raise ValueError("Location worker has no stop input pipe")
+            process.stdin.write(b"\n")
+            process.stdin.flush()
+        else:
+            process.send_signal(signal.SIGINT)
+        process.wait(timeout=6)
+        return None
+    except (BrokenPipeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        try:
+            process.terminate()
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=2)
+        except (OSError, subprocess.TimeoutExpired) as terminate_error:
+            if process.poll() is None:
+                return f"Could not stop the location worker: {terminate_error or exc}"
+        return None
+
+
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -90,7 +120,12 @@ class PhysicalDeviceManager:
             for udid, worker in self._workers.items():
                 if udid not in found and worker.get("status") in {"starting", "running", "stopping", "error"}:
                     previous = self._devices.get(udid, {})
-                    found[udid] = {**previous, **self._public_worker(udid, worker), "connection_status": "disconnected"}
+                    found[udid] = {
+                        **previous,
+                        **self._public_worker(udid, worker),
+                        "connection_status": "disconnected",
+                        "transport": "Disconnected",
+                    }
             self._devices = found
             return deepcopy(list(found.values()))
 
@@ -132,6 +167,8 @@ class PhysicalDeviceManager:
         with self._lock:
             if udid not in self._devices:
                 raise KeyError("Physical device not found. Refresh the device list first.")
+            if self._devices[udid].get("connection_status") != "connected":
+                raise ValueError("iPhone is offline. Reconnect it by USB or paired Wi-Fi before applying a location.")
             worker = self._workers.setdefault(udid, {})
             worker.update(latitude=lat, longitude=lon, label=str(label or "Custom point")[:80], error=None)
             running = worker.get("status") in {"starting", "running"}
@@ -147,6 +184,8 @@ class PhysicalDeviceManager:
             if udid not in self._devices:
                 raise KeyError("Physical device not found. Refresh the device list first.")
             device = self._devices[udid]
+            if active and device.get("connection_status") != "connected":
+                raise ValueError("iPhone is offline. Reconnect it by USB or paired Wi-Fi before starting a session.")
             if active and device.get("pairing_status") != "paired":
                 raise ValueError("Pair this iPhone with the Mac first. Unlock it and accept Trust This Computer, then refresh.")
             if active and device.get("latitude") is None:
@@ -173,7 +212,12 @@ class PhysicalDeviceManager:
             command = [*self._location_cli, "developer", "dvt", "simulate-location", "set",
                        "--udid", udid, "--", str(lat), str(lon)]
             try:
-                process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+                process = subprocess.Popen(
+                    command,
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.PIPE if os.name == "nt" else subprocess.DEVNULL,
+                )
             except Exception:
                 output.close()
                 raise
@@ -297,32 +341,34 @@ class PhysicalDeviceManager:
             if not worker:
                 if udid not in self._devices:
                     raise KeyError("Physical device not found")
-                return self._public_device(udid)
+                if not clear:
+                    return self._public_device(udid)
+                worker = self._workers.setdefault(udid, {})
             worker["status"] = "stopping"
             process = worker.get("process")
             output = worker.get("output")
-        error = None
-        if process and process.poll() is None:
-            try:
-                process.send_signal(signal.SIGINT)
-                process.wait(timeout=6)
-            except (OSError, subprocess.TimeoutExpired):
-                process.terminate()
-                try:
-                    process.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=2)
+        error = stop_location_process(process)
         if output:
             output.close()
+        if process and process.stdin:
+            try:
+                process.stdin.close()
+            except OSError:
+                pass
         if clear:
             try:
                 result = subprocess.run([*self._cli, "developer", "dvt", "simulate-location", "clear", "--udid", udid],
                                         capture_output=True, text=True, timeout=30)
                 if result.returncode != 0:
-                    error = (result.stderr or result.stdout or "Could not clear simulated location")[-1000:]
+                    details = (result.stderr or result.stdout or "Could not clear simulated location")[-1000:]
+                    if any(token in details.lower() for token in ("device not found", "no device", "usbmux")):
+                        error = "iPhone is offline. Reconnect it by USB or paired Wi-Fi, then choose Stop & restore again."
+                    else:
+                        error = details
             except subprocess.TimeoutExpired:
                 error = "Timed out while clearing simulated location"
+            except OSError as exc:
+                error = f"Could not run the location restore command: {exc}"
         with self._lock:
             previous = self._workers.get(udid, {})
             previous.update(status="error" if error else "stopped", session_id=None, process=None, output=None,

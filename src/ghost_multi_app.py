@@ -34,8 +34,21 @@ if __name__ == '__main__' and sys.argv[1:2] == ['--pmd-location-cli']:
 
     async def _refresh_location_until_stopped():
         print('Ghost GPS Multi keep-alive active: refreshing the selected coordinates every 1.5 seconds.', flush=True)
+        if sys.platform == 'win32':
+            # pymobiledevice3's Windows wait helper reads ENTER from stdin.
+            # The parent writes a newline on Stop so the DVT context can close cleanly.
+            stop_waiter = asyncio.create_task(asyncio.to_thread(sys.stdin.readline))
+        else:
+            stop_waiter = None
         while True:
-            await asyncio.sleep(1.5)
+            if stop_waiter is None:
+                await asyncio.sleep(1.5)
+            else:
+                try:
+                    await asyncio.wait_for(asyncio.shield(stop_waiter), timeout=1.5)
+                    return
+                except asyncio.TimeoutError:
+                    pass
             service = _active_simulation['service']
             if service is not None:
                 await _original_location_set(

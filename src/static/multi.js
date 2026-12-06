@@ -55,8 +55,8 @@ function updateModeChrome() {
 function updateStats() {
   document.getElementById('online-count').textContent = devices.filter(d => d.connection_status === 'connected').length;
   document.getElementById('active-count').textContent = devices.filter(d => ['running','starting'].includes(d.simulation_status)).length;
-  document.getElementById('transport-count').textContent = `${devices.filter(d => d.transport === 'USB').length} / ${devices.filter(d => d.transport === 'Network' || d.transport === 'Wi-Fi').length}`;
-  document.getElementById('error-count').textContent = devices.filter(d => d.error || d.connection_status === 'error').length;
+  document.getElementById('transport-count').textContent = `${devices.filter(d => d.connection_status === 'connected' && d.transport === 'USB').length} / ${devices.filter(d => d.connection_status === 'connected' && (d.transport === 'Network' || d.transport === 'Wi-Fi')).length}`;
+  document.getElementById('error-count').textContent = devices.filter(d => d.error || d.connection_status !== 'connected').length;
   document.getElementById('device-total').textContent = `(${devices.length})`;
   document.getElementById('selection-label').textContent = selected.size ? `${selected.size} selected` : 'No devices selected';
 }
@@ -68,7 +68,7 @@ function render() {
   const list = document.getElementById('device-list');
   if (!devices.length) {
     list.innerHTML = activeMode === 'physical'
-      ? '<div class="empty">No physical iPhones discovered.<br><br>Connect an iPhone by USB, unlock it, and accept <b>Trust This Computer</b>. For Wi-Fi, first pair over USB and enable Wi-Fi sync in Finder, then click Discover iPhones.</div>'
+      ? '<div class="empty">No physical iPhones discovered.<br><br>For USB, connect and unlock the iPhone, then accept <b>Trust This Computer</b>. For Wi-Fi on Windows, pair by USB first, then enable <b>Show this iPhone when on Wi-Fi</b> in classic iTunes and keep both devices on the same network. Wi-Fi alone does not pair the iPhone.</div>'
       : '<div class="empty">Mock inventory is empty.</div>';
   } else {
     list.innerHTML = devices.map((d,i) => {
@@ -77,7 +77,7 @@ function render() {
       const statusLabel = status === 'running' ? 'RUNNING' : status === 'starting' ? 'STARTING' : status === 'error' ? 'ERROR' : status === 'stopping' ? 'STOPPING' : 'IDLE';
       const coords = Number.isFinite(Number(d.latitude)) && d.latitude !== null && d.longitude !== null
         ? `${Number(d.latitude).toFixed(5)}, ${Number(d.longitude).toFixed(5)}` : 'Not set';
-      const isRunning = ['running','starting','stopping'].includes(status);
+      const isRunning = ['running','starting','stopping','error'].includes(status);
       const idLabel = activeMode === 'physical' ? `${safe(d.udid).slice(0,8)}…${safe(d.udid).slice(-6)}` : safe(d.udid);
       return `<div class="device-card ${chosen?'selected':''}" data-id="${safe(d.udid)}">
         <div class="device-top"><input class="check" type="checkbox" ${chosen?'checked':''} aria-label="Select ${safe(d.name)}"><div class="device-avatar">▣</div><div class="device-info"><div class="device-name">${safe(d.name)}</div><div class="device-meta">${safe(d.model)} · iOS ${safe(d.ios_version)} · <span style="color:${d.transport==='USB'?'#8bc8ec':'#b99be9'}">${safe(d.transport)}</span></div></div><span class="status-chip ${status}"><i class="dot" style="width:6px;height:6px;background:${status==='running'?'var(--mint)':status==='error'?'var(--red)':'#718092'};box-shadow:none"></i>${statusLabel}</span></div>

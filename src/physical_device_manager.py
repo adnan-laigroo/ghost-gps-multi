@@ -8,6 +8,7 @@ must be used only with devices you own or are authorized to test.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import signal
@@ -24,16 +25,12 @@ from pathlib import Path
 VERSION_RE = re.compile(r"^(\d+)(?:\.(\d+))?")
 
 
-def stop_location_process(process, windows: bool | None = None) -> str | None:
+def stop_location_process(process) -> str | None:
     """Ask a location worker to close cleanly; force-stop only if that fails."""
     if process is None or process.poll() is not None:
         return None
-    if windows is None:
-        windows = os.name == "nt"
     try:
-        if windows:
-            if process.stdin is None:
-                raise ValueError("Location worker has no stop input pipe")
+        if process.stdin is not None:
             process.stdin.write(b"\n")
             process.stdin.flush()
         else:
@@ -153,6 +150,28 @@ class PhysicalDeviceManager:
         return values
 
     @staticmethod
+    def discovery_hint(devices: list[dict]) -> str | None:
+        if devices:
+            return None
+        if sys.platform == "win32":
+            try:
+                from pymobiledevice3.osu.os_utils import get_os_utils
+                daemon = get_os_utils().usbmux_daemon()
+                if daemon is not None and daemon.discovers_over_wifi is False:
+                    return (
+                        "Windows is using the Microsoft Store Apple Devices service, which does not discover iPhones over Wi-Fi. "
+                        "Install classic desktop iTunes, pair the iPhone over USB, then enable Show this iPhone when on Wi-Fi."
+                    )
+            except Exception:
+                pass
+            return (
+                "Wi-Fi discovery needs classic desktop iTunes: pair the iPhone over USB, open its Summary, enable "
+                "Show this iPhone when on Wi-Fi, click Apply, then keep both devices on the same network. "
+                "Being on the same Wi-Fi alone is not enough."
+            )
+        return "Pair the iPhone over USB first, enable Wi-Fi sync in Finder, then keep both devices on the same network."
+
+    @staticmethod
     def _validate_location(latitude, longitude) -> tuple[float, float]:
         try:
             lat, lon = float(latitude), float(longitude)
@@ -170,13 +189,21 @@ class PhysicalDeviceManager:
             if self._devices[udid].get("connection_status") != "connected":
                 raise ValueError("iPhone is offline. Reconnect it by USB or paired Wi-Fi before applying a location.")
             worker = self._workers.setdefault(udid, {})
-            worker.update(latitude=lat, longitude=lon, label=str(label or "Custom point")[:80], error=None)
             running = worker.get("status") in {"starting", "running"}
-        if running:
-            # Replace the live target in this device's worker only.
-            self._stop_one(udid, clear=True)
-            self._start_one(udid)
-        with self._lock:
+            if running:
+                process = worker.get("process")
+                if process is None or process.poll() is not None:
+                    raise ValueError("Location worker ended. Reconnect the iPhone, stop and restore, then try again.")
+                if process.stdin is None:
+                    raise ValueError("Location worker cannot accept live updates. Stop and restart the session first.")
+                try:
+                    message = json.dumps({"action": "set", "latitude": lat, "longitude": lon}).encode("utf-8") + b"\n"
+                    process.stdin.write(message)
+                    process.stdin.flush()
+                except (BrokenPipeError, OSError, ValueError) as exc:
+                    raise ValueError(f"Could not send the new target to the active location session: {exc}") from exc
+            worker.update(latitude=lat, longitude=lon, label=str(label or "Custom point")[:80], error=None)
+            self._devices[udid].update(latitude=lat, longitude=lon, location_label=worker["label"])
             return self._public_device(udid)
 
     def set_session(self, udid: str, active: bool) -> dict:
@@ -216,7 +243,7 @@ class PhysicalDeviceManager:
                     command,
                     stdout=output,
                     stderr=subprocess.STDOUT,
-                    stdin=subprocess.PIPE if os.name == "nt" else subprocess.DEVNULL,
+                    stdin=subprocess.PIPE,
                 )
             except Exception:
                 output.close()

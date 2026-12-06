@@ -21,6 +21,7 @@ if __name__ == '__main__' and sys.argv[1:2] == ['--pmd-location-cli']:
     # longer QA sessions. The stock CLI sends one fix, then only waits.
     sys.argv.pop(1)
     import asyncio
+    import json
 
     from pymobiledevice3.cli.developer.dvt import simulate_location as dvt_location_cli
     from pymobiledevice3.services.dvt.instruments.location_simulation import LocationSimulation
@@ -34,21 +35,33 @@ if __name__ == '__main__' and sys.argv[1:2] == ['--pmd-location-cli']:
 
     async def _refresh_location_until_stopped():
         print('Ghost GPS Multi keep-alive active: refreshing the selected coordinates every 1.5 seconds.', flush=True)
-        if sys.platform == 'win32':
-            # pymobiledevice3's Windows wait helper reads ENTER from stdin.
-            # The parent writes a newline on Stop so the DVT context can close cleanly.
-            stop_waiter = asyncio.create_task(asyncio.to_thread(sys.stdin.readline))
-        else:
-            stop_waiter = None
+        # The parent sends JSON lines to change the target and a blank line to
+        # stop. A background reader lets updates apply immediately while the
+        # loop continues refreshing the last target every 1.5 seconds.
+        stop_waiter = asyncio.create_task(asyncio.to_thread(sys.stdin.readline))
         while True:
-            if stop_waiter is None:
-                await asyncio.sleep(1.5)
-            else:
-                try:
-                    await asyncio.wait_for(asyncio.shield(stop_waiter), timeout=1.5)
+            done, _ = await asyncio.wait({stop_waiter}, timeout=1.5)
+            if stop_waiter in done:
+                line = stop_waiter.result()
+                if not line or not line.strip():
                     return
-                except asyncio.TimeoutError:
-                    pass
+                try:
+                    command = json.loads(line)
+                except json.JSONDecodeError:
+                    print('Ignored malformed location-worker control message.', flush=True)
+                    stop_waiter = asyncio.create_task(asyncio.to_thread(sys.stdin.readline))
+                    continue
+                if command.get('action') == 'set':
+                    latitude = float(command['latitude'])
+                    longitude = float(command['longitude'])
+                    service = _active_simulation['service']
+                    await _original_location_set(service, latitude, longitude)
+                    _active_simulation.update(latitude=latitude, longitude=longitude)
+                    print(f'Ghost GPS Multi target updated: {latitude:.6f}, {longitude:.6f}', flush=True)
+                elif command.get('action') == 'stop':
+                    return
+                stop_waiter = asyncio.create_task(asyncio.to_thread(sys.stdin.readline))
+                continue
             service = _active_simulation['service']
             if service is not None:
                 await _original_location_set(
@@ -117,7 +130,12 @@ def set_mock_session(udid):
 
 @app.get('/api/physical/devices')
 def physical_devices():
-    return jsonify({'mode': 'physical', 'devices': physical_manager.discover()})
+    devices = physical_manager.discover()
+    return jsonify({
+        'mode': 'physical',
+        'devices': devices,
+        'discovery_hint': physical_manager.discovery_hint(devices),
+    })
 
 
 @app.post('/api/physical/devices/<udid>/location')

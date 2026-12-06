@@ -55,13 +55,22 @@ Each phone has a separate target. To assign different locations:
 3. Repeat for the remaining phones.
 4. Select the phones you want to run and click **Start selected**. Each device uses the target shown on its own card.
 
-To give several phones the same target, select them together and apply the target once. You can update a running phone's target by applying a new target to that selected phone.
+To give several phones the same target, select them together and apply the target once. You can change a running phone's target directly: applying a new target sends it to the existing DVT session without clearing the simulation or briefly restoring the real location.
+
+### Play a route or move with the joystick
+
+1. Select the connected iPhones you want to move. The same route and joystick target are sent to all selected phones.
+2. Under **Route playback**, click **Add waypoints**, then click two or more points on the map. You can also add the coordinate currently shown in the target fields with **Add current target**. Click **Finish adding** when ready.
+3. Set the route duration in seconds and click **Play route**. The app starts selected sessions when needed and moves along the path. **Pause** leaves the simulated location at its current point; the real location is restored only by **Stop & restore** / **Stop selected**.
+4. To move manually, choose a step size in meters and hold one of the joystick arrows. Up/down/left/right move north/south/west/east on the map. Movement starts from the coordinate currently shown in the target fields.
+
+Route playback and joystick movement require the dashboard to stay open and the selected phones to remain connected. You can change a location during an active session; the app sends the new point through that session without clearing to the real location first.
 
 ### Use Wi-Fi after initial USB pairing
 
 Wi-Fi discovery depends on Apple's device service. Pair each phone over USB first.
 
-1. Connect one iPhone by USB and open classic iTunes.
+1. Connect one iPhone by USB and open the classic desktop iTunes installer. The Microsoft Store Apple Devices app does not provide Wi-Fi discovery through the Windows device service used here.
 2. Select the iPhone in iTunes, open its **Summary** page, enable **Show this iPhone when on Wi-Fi**, and click **Apply**. Repeat for every phone.
 3. Keep the PC and phones on the same trusted Wi-Fi network. Unlock the phones and allow the Wi-Fi connection to come up.
 4. Disconnect USB and click **Discover iPhones** in Ghost GPS Multi.

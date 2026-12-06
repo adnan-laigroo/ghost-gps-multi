@@ -15,6 +15,24 @@
     .devices-panel{min-height:0}.device-list{display:flex;flex-direction:column;gap:9px;padding:12px;max-height:549px;overflow:auto}.device-card{padding:12px;border-radius:11px;border:1px solid #293747;background:#101720;transition:.15s}.device-card.selected{border-color:#3c967e;box-shadow:inset 0 0 0 1px #2c715f66;background:#122019}.device-top{display:flex;align-items:flex-start;gap:10px}.check{accent-color:var(--mint);margin:4px 0 0}.device-avatar{width:35px;height:35px;flex:none;border-radius:10px;background:linear-gradient(145deg,#263c4b,#192c3a);display:grid;place-items:center;color:#a5d7e7;font-size:16px}.device-info{min-width:0;flex:1}.device-name{font-size:12px;font-weight:700}.device-meta{font-size:10px;color:var(--muted);margin-top:3px}.status-chip{font-size:9px;padding:4px 7px}.status-chip.running{color:#87f0cf;border-color:#285747;background:#11261f}.status-chip.stopped{color:#aab8c5}.device-details{margin:10px 0 10px 45px;padding-top:9px;border-top:1px solid #202c38;display:grid;grid-template-columns:1fr 1fr;gap:7px}.detail-label{font-size:9px;text-transform:uppercase;letter-spacing:.07em;color:#73869a}.detail-value{font-size:10px;color:#d2dfeb;margin-top:2px}.device-actions{display:flex;gap:7px;margin-left:45px}.device-actions .button{flex:1;text-align:center}.device-actions .button:last-child{flex:0 0 auto}.empty{color:var(--muted);font-size:12px;padding:24px;text-align:center}.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);padding:11px 16px;border:1px solid #34544d;background:#10251f;color:#baf5e2;border-radius:10px;z-index:999;box-shadow:0 12px 35px #0008;display:none}.toast.error{border-color:#62383e;background:#26161b;color:#ffd2d5}.footer-note{color:#6c7d8e;font-size:10px;text-align:right;margin-top:14px}
     @media(max-width:980px){.workspace{grid-template-columns:1fr}.devices-panel{min-height:400px}.device-list{max-height:none}.map-wrap{height:390px}}@media(max-width:640px){.shell{padding:17px 13px 28px}.topbar{align-items:flex-start}.top-actions{flex-direction:column;align-items:flex-end}.stats{grid-template-columns:1fr 1fr;gap:8px}.stat{padding:12px}.stat-value{font-size:21px}.demo-banner{align-items:flex-start}.demo-banner .right{display:none}.target-bar{grid-template-columns:1fr 1fr}.target-bar .button{grid-column:span 2}.map-wrap{height:340px}.panel-head{padding:13px}.head-actions .button{padding:7px;font-size:10px}}
   </style>
+  <style>
+    .motion-controls{display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:10px;padding:12px 14px;border-top:1px solid var(--line)}
+    .motion-card{background:#0d141c;border:1px solid #243241;border-radius:10px;padding:11px}
+    .motion-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+    .motion-title{font-weight:700;font-size:11px}.motion-help,.route-status{font-size:10px;color:var(--muted)}
+    .route-toolbar,.route-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:8px}
+    .route-toolbar input{width:75px;background:#0b1118;border:1px solid #2a3948;border-radius:7px;color:#eef5fb;padding:7px}
+    .route-actions .button{font-size:10px;padding:7px 9px}
+    .joystick-card{display:flex;flex-direction:column;align-items:center}
+    .joystick-step{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--muted)}
+    .joystick-step input{width:55px;background:#0b1118;border:1px solid #2a3948;border-radius:7px;color:#eef5fb;padding:6px}
+    .joystick-pad{display:grid;grid-template-columns:repeat(3,38px);grid-template-rows:repeat(3,34px);gap:4px;margin-top:8px}
+    .joystick-pad button{border:1px solid #344657;border-radius:7px;background:#192432;color:#dbe7f2;font-size:15px;font-weight:700;touch-action:none;user-select:none}
+    .joystick-pad button:active,.joystick-pad button.held{background:#245248;border-color:#42e0b2;color:#b5ffe9}
+    .joystick-pad [data-direction="north"]{grid-column:2;grid-row:1}.joystick-pad [data-direction="west"]{grid-column:1;grid-row:2}.joystick-pad [data-direction="east"]{grid-column:3;grid-row:2}.joystick-pad [data-direction="south"]{grid-column:2;grid-row:3}
+    .joystick-center{grid-column:2;grid-row:2;color:var(--muted)!important;cursor:default!important}
+    @media(max-width:640px){.motion-controls{grid-template-columns:1fr}.joystick-card{min-height:210px}}
+  </style>
 </head>
 <body>
   <main class="shell">
@@ -35,6 +53,25 @@
         <div class="panel-head"><div><div class="panel-title">Location workspace</div><div class="panel-sub">Click the map or enter coordinates to set a test target</div></div><div class="head-actions"><button class="button small" id="fit-devices">Fit devices</button></div></div>
         <div class="map-wrap"><div id="map"></div><div class="map-overlay"><span class="map-tag">◎ &nbsp;OpenStreetMap</span><span class="map-tag" id="selection-label">No devices selected</span></div><div class="map-legend"><span class="legend-item"><i class="legend-dot"></i> Device</span><span class="legend-item"><i class="legend-dot" style="background:#6daaff"></i> Selected target</span></div></div>
         <div class="target-bar"><div><div class="target-label">LATITUDE</div><input id="latitude" inputmode="decimal" value="51.5072" aria-label="Target latitude"></div><div><div class="target-label">LONGITUDE</div><input id="longitude" inputmode="decimal" value="-0.1276" aria-label="Target longitude"></div><div><div class="target-label">LOCATION LABEL</div><input id="label" value="London" aria-label="Location label"></div><button class="button primary" id="apply-target">Apply to selected</button></div>
+        <div class="motion-controls">
+          <section class="motion-card">
+            <div class="motion-head"><div><div class="motion-title">Route playback</div><div class="motion-help">Add map waypoints, then play a moving test path.</div></div><span class="route-status" id="route-status">0 points</span></div>
+            <div class="route-toolbar"><button class="button small" id="route-add">Add waypoints</button><button class="button small" id="route-add-current">Add current target</button><label class="joystick-step">Duration <input id="route-duration" type="number" min="5" max="3600" value="30"> sec</label></div>
+            <div class="route-actions"><button class="button primary" id="route-play">Play route</button><button class="button" id="route-pause">Pause</button><button class="button" id="route-clear">Clear route</button></div>
+          </section>
+          <section class="motion-card joystick-card">
+            <div class="motion-head"><div class="motion-title">Location joystick</div></div>
+            <label class="joystick-step">Step <input id="joystick-step" type="number" min="1" max="5000" value="25"> meters</label>
+            <div class="joystick-pad" aria-label="Move simulated location north, south, east, or west">
+              <button type="button" data-direction="north" aria-label="Move north">↑</button>
+              <button type="button" data-direction="west" aria-label="Move west">←</button>
+              <button type="button" class="joystick-center" disabled>⌖</button>
+              <button type="button" data-direction="east" aria-label="Move east">→</button>
+              <button type="button" data-direction="south" aria-label="Move south">↓</button>
+            </div>
+            <div class="motion-help">Hold a direction to keep moving. Directions are north/south/east/west.</div>
+          </section>
+        </div>
       </article>
       <article class="panel devices-panel">
         <div class="panel-head"><div><div class="panel-title">Device fleet <span id="device-total" style="color:var(--muted);font-weight:500"></span></div><div class="panel-sub">Independent controls · select several for batch actions</div></div><div class="head-actions"><button class="button small" id="start-selected">Start selected</button><button class="button small" id="stop-selected">Stop selected</button><button class="button small" id="select-all">Select all</button><button class="button small" id="clear-selection">Clear</button></div></div>

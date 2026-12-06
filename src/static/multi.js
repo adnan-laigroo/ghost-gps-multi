@@ -3,10 +3,20 @@ L.control.zoom({position:'bottomright'}).addTo(map);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OpenStreetMap contributors'}).addTo(map);
 const markers = new Map();
 let devices = [];
+let discoveryHint = '';
 let selected = new Set();
 let targetMarker;
 let activeMode = 'physical';
 const palette = ['#42e0b2','#74aaff','#f5be69','#e7a0c2','#bc9cff','#ff8d73'];
+let routePoints = [];
+let routeLine;
+let routePointMarkers = [];
+let routeEditing = false;
+let routeState = {playing:false, elapsed:0, startedAt:0, duration:0};
+let joystickTimer;
+let joystickDirection;
+let joystickGeneration = 0;
+let joystickBusy = false;
 
 function toast(message, error=false) {
   const el = document.getElementById('toast');
@@ -68,7 +78,7 @@ function render() {
   const list = document.getElementById('device-list');
   if (!devices.length) {
     list.innerHTML = activeMode === 'physical'
-      ? '<div class="empty">No physical iPhones discovered.<br><br>For USB, connect and unlock the iPhone, then accept <b>Trust This Computer</b>. For Wi-Fi on Windows, pair by USB first, then enable <b>Show this iPhone when on Wi-Fi</b> in classic iTunes and keep both devices on the same network. Wi-Fi alone does not pair the iPhone.</div>'
+      ? `<div class="empty">No physical iPhones discovered.<br><br>${safe(discoveryHint || 'For USB, connect and unlock the iPhone, then accept Trust This Computer. For Wi-Fi, pair by USB first and enable Wi-Fi sync in the computer device app.')}</div>`
       : '<div class="empty">Mock inventory is empty.</div>';
   } else {
     list.innerHTML = devices.map((d,i) => {
@@ -107,6 +117,7 @@ async function load() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Could not refresh devices');
     devices = data.devices || [];
+    discoveryHint = data.discovery_hint || '';
     selected = new Set([...selected].filter(id => devices.some(d => d.udid === id)));
     render();
   } catch (error) { toast(error.message, true); }
@@ -124,12 +135,100 @@ async function session(id,action,refresh=true) {
     return {id,ok:true};
   } catch (error) { return {id,ok:false,error:error.message}; }
 }
-async function setPoint(id, coordinates) {
-  const label = document.getElementById('label').value;
+async function setPoint(id, coordinates, labelOverride = null) {
+  const label = labelOverride ?? document.getElementById('label').value;
   const response = await fetch(endpointFor('location',id), {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...coordinates,label})});
   const data = await response.json();
   if (!response.ok) throw new Error(`${devices.find(d=>d.udid===id)?.name || id}: ${data.error || 'Could not set target'}`);
   return {id,ok:true};
+}
+function updateTargetInputs(point, label) {
+  document.getElementById('latitude').value = point.latitude.toFixed(6);
+  document.getElementById('longitude').value = point.longitude.toFixed(6);
+  if (label) document.getElementById('label').value = label;
+  if (targetMarker) targetMarker.setLatLng([point.latitude,point.longitude]);
+  else targetMarker = L.circleMarker([point.latitude,point.longitude],{radius:8,color:'#6daaff',fillColor:'#6daaff',fillOpacity:.8,weight:2}).addTo(map);
+}
+function connectedSelection() {
+  if (!selected.size) throw new Error('Select one or more iPhones first');
+  const chosen = [...selected].map(id => devices.find(device => device.udid === id)).filter(Boolean);
+  const offline = chosen.filter(device => device.connection_status !== 'connected');
+  if (!chosen.length || offline.length) throw new Error('Reconnect selected iPhones before starting movement');
+  return chosen;
+}
+async function applyPointToSelection(point, label) {
+  const chosen = connectedSelection();
+  const results = await Promise.all(chosen.map(device => setPoint(device.udid, point, label)));
+  const failed = results.find(result => !result.ok);
+  if (failed) throw new Error(failed.error || 'Could not update a selected iPhone');
+  updateTargetInputs(point, label);
+  devices = devices.map(device => selected.has(device.udid)
+    ? {...device, latitude:point.latitude, longitude:point.longitude, location_label:label}
+    : device);
+  render();
+}
+async function prepareMovementSessions(point, label) {
+  const chosen = connectedSelection();
+  await Promise.all(chosen.map(device => setPoint(device.udid, point, label)));
+  const needsStart = chosen.filter(device => !['running','starting'].includes(device.simulation_status));
+  const starts = await Promise.all(needsStart.map(device => session(device.udid,'start',false)));
+  const failed = starts.find(result => !result.ok);
+  if (failed) throw new Error(failed.error || 'Could not start a selected iPhone');
+  await load();
+}
+function routeDistance(a,b) {
+  const radians = value => value * Math.PI / 180;
+  const dLat = radians(b.latitude - a.latitude);
+  const dLon = radians(normalizeLongitude(b.longitude - a.longitude));
+  const lat1 = radians(a.latitude), lat2 = radians(b.latitude);
+  const h = Math.min(1,Math.max(0,Math.sin(dLat/2)**2 + Math.cos(lat1)*Math.cos(lat2)*Math.sin(dLon/2)**2));
+  return 6371000 * 2 * Math.atan2(Math.sqrt(h),Math.sqrt(1-h));
+}
+function routePosition(progress) {
+  const lengths = routePoints.slice(1).map((point,index) => routeDistance(routePoints[index],point));
+  const weights = lengths.some(length => length > 0) ? lengths : lengths.map(() => 1);
+  const total = weights.reduce((sum,value)=>sum+value,0);
+  let distance = Math.max(0,Math.min(1,progress))*total;
+  for (let index=0; index<weights.length; index++) {
+    const length = weights[index];
+    if (distance <= length || index === weights.length-1) {
+      const fraction = length === 0 ? 0 : distance/length;
+      const from = routePoints[index], to = routePoints[index+1];
+      const lonDelta = normalizeLongitude(to.longitude-from.longitude);
+      return {
+        latitude: from.latitude + (to.latitude-from.latitude)*fraction,
+        longitude: normalizeLongitude(from.longitude + lonDelta*fraction),
+      };
+    }
+    distance -= length;
+  }
+  return routePoints[routePoints.length-1];
+}
+function updateRouteStatus() {
+  const status = document.getElementById('route-status');
+  const state = routeState.playing ? ' · playing' : routeState.elapsed > 0 ? ' · paused' : '';
+  status.textContent = `${routePoints.length} point${routePoints.length===1?'':'s'}${state}`;
+  document.getElementById('route-add').textContent = routeEditing ? 'Finish adding' : 'Add waypoints';
+  document.getElementById('route-play').textContent = routeState.elapsed > 0 && !routeState.playing ? 'Resume route' : 'Play route';
+}
+function drawRoute() {
+  if (routeLine) map.removeLayer(routeLine);
+  routePointMarkers.forEach(marker => map.removeLayer(marker));
+  routePointMarkers = [];
+  if (routePoints.length) {
+    routeLine = L.polyline(routePoints.map(point=>[point.latitude,point.longitude]),{color:'#64a9ff',weight:4,opacity:.9,dashArray:'8 6'}).addTo(map);
+    routePoints.forEach((point,index) => {
+      const marker = L.circleMarker([point.latitude,point.longitude],{radius:6,color:'#d7e9ff',fillColor:'#3c83dc',fillOpacity:1,weight:2}).addTo(map);
+      marker.bindTooltip(`Waypoint ${index+1}`);
+      routePointMarkers.push(marker);
+    });
+  }
+  updateRouteStatus();
+}
+function addRoutePoint(latitude,longitude) {
+  if (routeState.playing) { toast('Pause the route before editing its waypoints',true); return; }
+  routePoints.push({latitude:Number(latitude),longitude:normalizeLongitude(Number(longitude))});
+  drawRoute();
 }
 
 document.getElementById('device-list').addEventListener('change', event => {
@@ -147,11 +246,17 @@ document.getElementById('device-list').addEventListener('click', async event => 
     if (device && device.latitude !== null) { map.setView([device.latitude,device.longitude],8); markers.get(id)?.openPopup(); }
     return;
   }
+  if (button.dataset.action === 'stop') {
+    pauseRoute();
+    stopJoystick();
+  }
   const result = await session(id,button.dataset.action);
   if (!result.ok) toast(result.error,true);
 });
 document.getElementById('apply-target').onclick = async () => {
   if (!selected.size) { toast('Select one or more devices first',true); return; }
+  pauseRoute();
+  stopJoystick();
   let coordinates;
   try { coordinates = readTargetCoordinates(); }
   catch (error) { toast(error.message,true); return; }
@@ -168,6 +273,10 @@ document.getElementById('apply-target').onclick = async () => {
 map.on('click', event => {
   const latitude = event.latlng.lat;
   const longitude = normalizeLongitude(event.latlng.lng);
+  if (routeEditing) {
+    addRoutePoint(latitude,longitude);
+    return;
+  }
   const point = L.latLng(latitude,longitude);
   document.getElementById('latitude').value = latitude.toFixed(6);
   document.getElementById('longitude').value = longitude.toFixed(6);
@@ -175,11 +284,136 @@ map.on('click', event => {
   if (targetMarker) targetMarker.setLatLng(point);
   else targetMarker = L.circleMarker(point,{radius:8,color:'#6daaff',fillColor:'#6daaff',fillOpacity:.8,weight:2}).addTo(map);
 });
+async function playRoute() {
+  if (routeState.playing) return;
+  if (routePoints.length < 2) { toast('Add at least two route waypoints first',true); return; }
+  const duration = routeState.elapsed > 0 ? routeState.duration : Number(document.getElementById('route-duration').value);
+  if (!Number.isFinite(duration) || duration < 5 || duration > 3600) { toast('Route duration must be between 5 and 3600 seconds',true); return; }
+  try {
+    stopJoystick();
+    if (routeState.elapsed === 0) await prepareMovementSessions(routePoints[0],'Route playback');
+    routeState.duration = duration;
+    routeState.startedAt = performance.now();
+    routeState.playing = true;
+    updateRouteStatus();
+    while (routeState.playing) {
+      const elapsed = routeState.elapsed + performance.now() - routeState.startedAt;
+      const progress = Math.min(1,elapsed/(routeState.duration*1000));
+      await applyPointToSelection(routePosition(progress),'Route playback');
+      if (!routeState.playing) break;
+      if (progress >= 1) {
+        routeState = {playing:false,elapsed:0,startedAt:0,duration:0};
+        updateRouteStatus();
+        toast('Route finished at the final waypoint');
+        return;
+      }
+      await new Promise(resolve=>setTimeout(resolve,1000));
+    }
+  } catch (error) {
+    routeState.playing = false;
+    updateRouteStatus();
+    toast(error.message,true);
+  }
+}
+function pauseRoute() {
+  if (!routeState.playing) return;
+  routeState.elapsed += performance.now() - routeState.startedAt;
+  routeState.playing = false;
+  updateRouteStatus();
+}
+function clearRoute() {
+  pauseRoute();
+  routeState = {playing:false,elapsed:0,startedAt:0,duration:0};
+  routePoints = [];
+  routeEditing = false;
+  drawRoute();
+}
+document.getElementById('route-add').onclick = () => {
+  routeEditing = !routeEditing;
+  updateRouteStatus();
+  toast(routeEditing ? 'Click the map to add route waypoints' : 'Finished adding route waypoints');
+};
+document.getElementById('route-add-current').onclick = () => {
+  try {
+    const point = readTargetCoordinates();
+    addRoutePoint(point.latitude,point.longitude);
+    toast(`Added waypoint ${routePoints.length}`);
+  } catch (error) { toast(error.message,true); }
+};
+document.getElementById('route-play').onclick = playRoute;
+document.getElementById('route-pause').onclick = pauseRoute;
+document.getElementById('route-clear').onclick = clearRoute;
+
+async function moveJoystickOnce(direction) {
+  const current = readTargetCoordinates();
+  const step = Number(document.getElementById('joystick-step').value);
+  if (!Number.isFinite(step) || step < 1 || step > 5000) throw new Error('Joystick step must be between 1 and 5000 meters');
+  const latitudeScale = 111320;
+  const longitudeScale = Math.max(1,latitudeScale*Math.cos(current.latitude*Math.PI/180));
+  const point = {
+    latitude: current.latitude + (direction==='north'?1:direction==='south'?-1:0)*step/latitudeScale,
+    longitude: normalizeLongitude(current.longitude + (direction==='east'?1:direction==='west'?-1:0)*step/longitudeScale),
+  };
+  if (point.latitude < -90 || point.latitude > 90) throw new Error('Joystick reached the latitude limit');
+  await applyPointToSelection(point,'Joystick move');
+}
+function stopJoystick() {
+  joystickGeneration++;
+  joystickDirection = null;
+  if (joystickTimer) clearInterval(joystickTimer);
+  joystickTimer = null;
+  document.querySelectorAll('.joystick-pad button.held').forEach(button=>button.classList.remove('held'));
+}
+async function beginJoystick(direction,button) {
+  stopJoystick();
+  pauseRoute();
+  const generation = ++joystickGeneration;
+  joystickDirection = direction;
+  button.classList.add('held');
+  try {
+    const current = readTargetCoordinates();
+    await prepareMovementSessions(current,'Joystick move');
+    if (generation !== joystickGeneration) return;
+    await moveJoystickOnce(direction);
+    if (generation !== joystickGeneration) return;
+    joystickTimer = setInterval(async () => {
+      if (joystickBusy || joystickDirection !== direction) return;
+      joystickBusy = true;
+      try { await moveJoystickOnce(direction); }
+      catch (error) { stopJoystick(); toast(error.message,true); }
+      finally { joystickBusy = false; }
+    },1000);
+  } catch (error) {
+    if (generation === joystickGeneration) stopJoystick();
+    toast(error.message,true);
+  }
+}
+document.querySelectorAll('.joystick-pad [data-direction]').forEach(button => {
+  button.addEventListener('pointerdown',event=>{
+    event.preventDefault();
+    button.setPointerCapture(event.pointerId);
+    beginJoystick(button.dataset.direction,button);
+  });
+  button.addEventListener('click',event=>{
+    if (event.detail !== 0) return;
+    (async()=>{
+      const current = readTargetCoordinates();
+      await prepareMovementSessions(current,'Joystick move');
+      await moveJoystickOnce(button.dataset.direction);
+    })().catch(error=>toast(error.message,true));
+  });
+});
+document.addEventListener('pointerup',stopJoystick);
+document.addEventListener('pointercancel',stopJoystick);
 document.getElementById('refresh').onclick = load;
 document.getElementById('select-all').onclick = () => { selected = new Set(devices.map(d=>d.udid)); render(); };
 document.getElementById('clear-selection').onclick = () => { selected.clear(); render(); };
 async function runSelected(action) {
   if (!selected.size) { toast('Select one or more devices first',true); return; }
+  if (action === 'stop') {
+    pauseRoute();
+    stopJoystick();
+  }
   const results = await Promise.all([...selected].map(id => session(id,action,false)));
   await load();
   if (action === 'start' && activeMode === 'physical') setTimeout(load, 2400);
@@ -202,3 +436,4 @@ document.querySelectorAll('.mode-tab').forEach(button => button.onclick = async 
 });
 updateModeChrome();
 load();
+setInterval(load,5000);

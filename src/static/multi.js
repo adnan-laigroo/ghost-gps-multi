@@ -78,7 +78,7 @@ function render() {
   const list = document.getElementById('device-list');
   if (!devices.length) {
     list.innerHTML = activeMode === 'physical'
-      ? `<div class="empty">No physical iPhones discovered.<br><br>${safe(discoveryHint || 'For USB, connect and unlock the iPhone, then accept Trust This Computer. For Wi-Fi, pair by USB first and enable Wi-Fi sync in the computer device app.')}</div>`
+      ? `<div class="empty">No physical iPhones discovered.<br><br>${safe(discoveryHint || 'For USB, connect and unlock the iPhone, then accept Trust This Computer. For Wi-Fi, pair by USB and start a test once to prepare the Wi-Fi developer tunnel.')}</div>`
       : '<div class="empty">Mock inventory is empty.</div>';
   } else {
     list.innerHTML = devices.map((d,i) => {
@@ -89,9 +89,13 @@ function render() {
         ? `${Number(d.latitude).toFixed(5)}, ${Number(d.longitude).toFixed(5)}` : 'Not set';
       const isRunning = ['running','starting','stopping','error'].includes(status);
       const idLabel = activeMode === 'physical' ? `${safe(d.udid).slice(0,8)}…${safe(d.udid).slice(-6)}` : safe(d.udid);
+      const transportLabel = d.simulation_transport === 'Wi-Fi'
+        ? 'Wi-Fi session'
+        : d.wifi_available && !['Wi-Fi','Network'].includes(d.transport)
+          ? `${d.transport} · Wi-Fi ready` : d.transport;
       return `<div class="device-card ${chosen?'selected':''}" data-id="${safe(d.udid)}">
-        <div class="device-top"><input class="check" type="checkbox" ${chosen?'checked':''} aria-label="Select ${safe(d.name)}"><div class="device-avatar">▣</div><div class="device-info"><div class="device-name">${safe(d.name)}</div><div class="device-meta">${safe(d.model)} · iOS ${safe(d.ios_version)} · <span style="color:${d.transport==='USB'?'#8bc8ec':'#b99be9'}">${safe(d.transport)}</span></div></div><span class="status-chip ${status}"><i class="dot" style="width:6px;height:6px;background:${status==='running'?'var(--mint)':status==='error'?'var(--red)':'#718092'};box-shadow:none"></i>${statusLabel}</span></div>
-        <div class="device-details"><div><div class="detail-label">Test target</div><div class="detail-value">${safe(d.location_label || 'No test target')}</div></div><div><div class="detail-label">Coordinates</div><div class="detail-value">${coords}</div></div><div><div class="detail-label">Connection / pairing</div><div class="detail-value">${safe(d.connection_status)} · ${safe(d.pairing_status || 'unknown')}</div></div><div><div class="detail-label">UDID</div><div class="detail-value">${idLabel}</div></div>${d.error?`<div class="device-error">${safe(d.error)}</div>`:''}</div>
+        <div class="device-top"><input class="check" type="checkbox" ${chosen?'checked':''} aria-label="Select ${safe(d.name)}"><div class="device-avatar">▣</div><div class="device-info"><div class="device-name">${safe(d.name)}</div><div class="device-meta">${safe(d.model)} · iOS ${safe(d.ios_version)} · <span style="color:${transportLabel.includes('USB')?'#8bc8ec':'#b99be9'}">${safe(transportLabel)}</span></div></div><span class="status-chip ${status}"><i class="dot" style="width:6px;height:6px;background:${status==='running'?'var(--mint)':status==='error'?'var(--red)':'#718092'};box-shadow:none"></i>${statusLabel}</span></div>
+        <div class="device-details"><div><div class="detail-label">Test target</div><div class="detail-value">${safe(d.location_label || 'No test target')}</div></div><div><div class="detail-label">Coordinates</div><div class="detail-value">${coords}</div></div><div><div class="detail-label">Connection / pairing</div><div class="detail-value">${safe(d.connection_status)} · ${safe(d.pairing_status || 'unknown')}</div></div><div><div class="detail-label">UDID</div><div class="detail-value">${idLabel}</div></div>${d.connection_note?`<div class="device-note">${safe(d.connection_note)}</div>`:''}${d.error?`<div class="device-error">${safe(d.error)}</div>`:''}</div>
         <div class="device-actions"><button class="button small ${isRunning?'danger':'primary'} device-action" data-action="${isRunning?'stop':'start'}">${isRunning?'Stop & restore':'Start test'}</button><button class="button small device-action" data-action="focus" ${d.latitude===null?'disabled':''}>Focus</button></div>
       </div>`;
     }).join('');

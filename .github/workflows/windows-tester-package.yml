@@ -48,6 +48,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "Bundled location refresh CLI smoke check failed with exit code $LASTEXITCODE"
           }
+          $wirelessHelp = & "dist\GhostGPSMulti\GhostGPSMulti.exe" --pmd-location-cli developer dvt simulate-location set --help | Out-String
+          if ($LASTEXITCODE -ne 0 -or $wirelessHelp -notmatch "--remotepairing") {
+            throw "Bundled location CLI does not expose the RemotePairing Wi-Fi route"
+          }
+          & "dist\GhostGPSMulti\GhostGPSMulti.exe" --pmd-cli lockdown wifi-connections --help
+          if ($LASTEXITCODE -ne 0) {
+            throw "Bundled Wi-Fi connection command smoke check failed with exit code $LASTEXITCODE"
+          }
+          & "dist\GhostGPSMulti\GhostGPSMulti.exe" --pmd-cli lockdown remotepairing --help
+          if ($LASTEXITCODE -ne 0) {
+            throw "Bundled RemotePairing command smoke check failed with exit code $LASTEXITCODE"
+          }
 
       - name: Package Windows app
         shell: pwsh
@@ -63,4 +75,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
-        run: gh release create "${{ github.ref_name }}" GhostGPSMulti-Windows.zip --title "Ghost GPS Multi ${{ github.ref_name }}" --notes "Windows release verifies parser data and loads the bundled Wintun DLL before smoke-checking the location CLI and publishing. Unzip, install classic iTunes for the Apple Mobile Device Service, then double-click GhostGPSMulti.exe. No Python install is required. A physical iPhone is not attached to the build runner, so device operation still needs local verification."
+        run: gh release create "${{ github.ref_name }}" GhostGPSMulti-Windows.zip --title "Ghost GPS Multi ${{ github.ref_name }}" --notes "Windows release verifies parser data, loads the bundled Wintun DLL, and smoke-checks the location and Wi-Fi RemotePairing commands before publishing. Unzip, pair a phone over USB once, and double-click GhostGPSMulti.exe. No Python install is required. A physical iPhone is not attached to the build runner, so device operation still needs local verification."

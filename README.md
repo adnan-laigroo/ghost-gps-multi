@@ -12,7 +12,7 @@ The release is a ZIP containing the Windows app and its Python dependencies. Tes
 
 - A Windows PC and one or more iPhones you own or are authorized to test.
 - For the first physical test, use an iPhone on iOS 17.4 or later. The app's adapter accepts iOS 17+, but iOS 17.0–17.3 can need additional Windows tunnel setup.
-- Install [classic iTunes for Windows](https://www.apple.com/itunes/download/win64/) once. It provides Apple's Apple Mobile Device Service, which the app uses to discover and communicate with iPhones. Apple's driver is **not** bundled in this app. You do not need to keep iTunes open for USB use.
+- Windows needs Apple's device service for the initial USB pairing. It can come from classic iTunes or Apple Devices; the service/driver is **not** bundled in this app. The Microsoft Store service does not list Wi-Fi phones through usbmux, so the app also has a direct Bonjour/RemotePairing Wi-Fi path.
 - Download the ZIP from the [latest GitHub release](https://github.com/adnan-laigroo/ghost-gps-multi/releases/latest). Keep the ZIP intact until you extract it.
 
 ### Install and open the app
@@ -68,14 +68,15 @@ Route playback and joystick movement require the dashboard to stay open and the 
 
 ### Use Wi-Fi after initial USB pairing
 
-Wi-Fi discovery depends on Apple's device service. Pair each phone over USB first.
+USB is needed once to trust the computer and prepare Apple's RemotePairing record. The app then tries to keep the location session on the phone's Wi-Fi connection, so removing the cable does not end the developer session.
 
-1. Connect one iPhone by USB and open the classic desktop iTunes installer. The Microsoft Store Apple Devices app does not provide Wi-Fi discovery through the Windows device service used here.
-2. Select the iPhone in iTunes, open its **Summary** page, enable **Show this iPhone when on Wi-Fi**, and click **Apply**. Repeat for every phone.
-3. Keep the PC and phones on the same trusted Wi-Fi network. Unlock the phones and allow the Wi-Fi connection to come up.
-4. Disconnect USB and click **Discover iPhones** in Ghost GPS Multi.
+1. Connect and unlock the iPhone over USB, pair it, and set a location.
+2. Keep the iPhone and PC on the same private Wi-Fi network. Allow `GhostGPSMulti.exe` through Windows Firewall on that network.
+3. Click **Start test** while USB is still connected. Ghost GPS Multi enables Wi-Fi connections, creates the RemotePairing record, and checks whether the phone answers over Bonjour.
+4. Wait for **RUNNING** and confirm the card says **Wi-Fi session**. If it says USB and displays a Wi-Fi warning, leave the cable connected; the wireless tunnel did not come up.
+5. Once **Wi-Fi session** appears, remove the USB cable. The app should continue showing the iPhone as connected over Wi-Fi. You can use **Stop & restore** over Wi-Fi, or reconnect USB and stop it.
 
-If Wi-Fi discovery does not work, reconnect by USB and confirm the pairing and Wi-Fi sync setting. The current [pymobiledevice3 Windows documentation](https://github.com/doronz88/pymobiledevice3/blob/master/docs/installation.md) recommends classic iTunes; it notes that the Microsoft Store Apple Devices service does not discover devices over Wi-Fi.
+If the card stays on USB, check that both devices are on a private network with client isolation disabled and that Windows Firewall allows Ghost GPS Multi. The app falls back to USB when the RemotePairing advertisement cannot be reached. A USB-only session loses its simulated location shortly after the cable is removed because the iOS developer-service session ends.
 
 ## Troubleshooting
 
@@ -84,10 +85,11 @@ If Wi-Fi discovery does not work, reconnect by USB and confirm the pairing and W
 | `PyInstallerImportError` mentioning `pytun_pmd3` or `wintun.dll` | Download the newest Windows ZIP and extract it into a fresh folder. The release workflow checks that Wintun is present and loadable before publishing. |
 | `FileNotFoundError` mentioning `pykdebugparser\trace.codes` | Download the newest Windows ZIP and extract it into a fresh folder. The release workflow now checks this bundled file and starts the frozen location command before publishing. |
 | `FileNotFoundError` mentioning `pymobiledevice3\cache\DeveloperDiskImages` | Download the newest Windows ZIP, extract it into a new folder, and launch the EXE from that folder. This is a bundled dependency file error; reinstalling iTunes or changing the phone settings will not fix it. |
-| No iPhones appear | Install classic iTunes, unlock the phone, use a data-capable cable, tap **Trust This Computer**, then click **Discover iPhones** again. |
+| No iPhones appear | Install Apple's device service (Apple Devices or classic iTunes), unlock the phone, use a data-capable cable, tap **Trust This Computer**, then click **Discover iPhones** again. |
 | A phone appears but cannot start | Confirm it is paired, enable **Settings → Privacy & Security → Developer Mode**, apply a target location, and refresh the device list. |
 | A session starts and then shows an error | Stop that device, reconnect it by USB, unlock it, click **Discover iPhones**, and try that device by itself. For initial testing, use iOS 17.4 or later. |
-| Wi-Fi phone is missing | Pair over USB first, enable Wi-Fi sync in classic iTunes, keep the phone and PC on the same network, and refresh discovery. |
+| Wi-Fi phone is missing | Connect by USB and start a test once to enable Wi-Fi connections and prepare RemotePairing. Keep both devices on the same private network, allow the app through Windows Firewall, then refresh discovery. |
+| Location returns to real after unplugging USB | Check that the card says **Wi-Fi session** before removing the cable. If it says USB, the RemotePairing tunnel was unreachable and the app stayed on USB. |
 | Stop shows an unsupported signal or remains at STOPPING | Download the newest release. On Windows, reconnect the iPhone by USB (or paired Wi-Fi), select its card, and click **Stop selected** to restore the real location. If it is still offline, the app will show a reconnect message; reconnect and retry Stop. |
 | Another app still shows the real or old location | Keep the session running, force-quit and reopen the app being tested, and confirm that iPhone **Location Services** and that app's location permission (including **Precise Location**, if offered) are enabled. Try Apple Maps as a second check. If the Ghost GPS card never reaches **RUNNING** or shows an error, use the error shown on the card to diagnose the developer service. Apps can detect or ignore simulated locations. |
 | One phone works but another does not | Check the second phone's pairing, Developer Mode, iOS version, and card status independently. The multi-phone flow has not yet been verified on physical devices. |
@@ -97,7 +99,7 @@ If Wi-Fi discovery does not work, reconnect by USB and confirm the pairing and W
 - Physical mode uses Apple's developer simulation service. It is for authorized development and QA; it is not a permanent override of the physical GPS signal, and apps are free to detect or ignore simulated locations. The worker re-sends each fixed target every 1.5 seconds while its session remains connected.
 - The app code supports isolated per-device workers, but physical operation has **not yet been verified on multiple iPhones**. Validate one phone first, then test two at once and confirm that stopping one does not affect the other.
 - The first physical adapter supports iOS 17 and later. iOS 17.0–17.3 may need extra Windows tunnel setup; iOS 17.4+ is the recommended first test target.
-- Windows: install classic iTunes once for Apple's device service. The release ZIP bundles this app and its runtime, but not Apple's driver. Python is not required on tester PCs.
+- Windows: Apple's device service is needed for initial USB pairing. Wi-Fi uses Bonjour/RemotePairing and needs the PC and phone on the same private network. The release ZIP bundles this app and its runtime, but not Apple's device service/driver. Python is not required on tester PCs.
 - The dashboard server binds to `127.0.0.1`. Device IDs and location history are not sent to a Ghost GPS Multi server. The map uses OpenStreetMap tiles and loads Leaflet assets from unpkg, so the map needs an internet connection.
 
 ## macOS quick start
